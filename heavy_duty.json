@@ -1,0 +1,12 @@
+{
+  "diameter": 8.0,
+  "wall_count": 3,
+  "grid_spacing": 25.0,
+  "wall_clearance": 1.5,
+  "interlock_overlap": 0.2,
+  "interlock_interval": 2,
+  "hollow_layers": 3,
+  "core_flow_multiplier": 1.15,
+  "closing_radius": 8.0,
+  "manual_coords": []
+}

@@ -1,0 +1,23 @@
+{
+  "diameter": 4.0,
+  "wall_count": 2,
+  "grid_spacing": 8.8,
+  "wall_clearance": 0.42,
+  "outer_wall_min_walls": 1.0,
+  "interlock_overlap": 0.25,
+  "interlock_interval": 2,
+  "use_lobes": true,
+  "interlock_lobes": 4,
+  "lobe_amplitude": 0.9,
+  "lobe_walls": 2,
+  "lobe_tube_walls": true,
+  "lobe_hollow_void": false,
+  "lobe_hollow_core": true,
+  "hollow_layers": 2,
+  "core_flow_multiplier": 1.08,
+  "plug_zhop": 0.20,
+  "plug_flow_multiplier": 1.40,
+  "closing_radius": 6.0,
+  "z_hop_override": null,
+  "manual_coords": []
+}
