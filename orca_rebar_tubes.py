@@ -1,41 +1,33 @@
-#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["shapely"]
+#
+# [tool.orcaslicer.plugin]
+# name = "Rebar Reinforcement Tubes"
+# description = "Generates continuous, unbroken vertical reinforcement tubes and clips sparse infill in exported G-code."
+# author = "Local"
+# version = "1.0.0"
+# ///
+
 """
-Standalone G-Code Reinforcement Tube Generator (CLI)
+OrcaSlicer Python Plugin: Reinforcement Tube Generator
+- Runs during `psGCodePostProcess` on `ctx.gcode_path` (in place) using
+  `SlicingPipelineCapabilityBase` and `orca.base`.
 - Generates continuous, unbroken vertical reinforcement tubes spanning the full
   vertical height of the infill region using morphological closing.
-- Supports two distinct tube architectures:
-  1. Standard Circular Mode (default, --use-lobes False):
-     Concentric circular walls + alternating circular flange + periodic core fill
-     and Z-hop molten center plug.
-  2. Lobed Anti-Rotation Mode (--use-lobes / "use_lobes": true):
-     Optionally prints inner circular tube walls (`lobe_tube_walls` / `--tube-walls`
-     vs `--no-tube-walls`) and prints >= 2 concentric lobed walls whose valleys
-     sit tangent to the tube's outer wall rather than intertwining with it.
-     Cycles through all `0 .. interlock_lobes - 1` lobes within each
-     `hollow_layers + 1` cycle so every requested lobe is filled.
-     Supports independent toggles for lobe-pocket fill (`lobe_hollow_void` /
-     `--hollow-void`) and center core fill (`lobe_hollow_core` / `--hollow-core`).
-- Separates model outside wall clearance (`outer_wall_min_walls` * line_width,
-  default 1.0 wall) from inner/overhang wall clearance (`wall_clearance` in mm)
-  so tubes and lobes can reach within at least 1 wall of the outside wall.
-- Orders active tubes by nearest-neighbor on each layer and uses Z-hop travel
-  moves between tubes and clipped infill.
-- Injects reinforcement tubes BEFORE sparse infill on each layer.
-- Uses Shapely STRtree spatial indexing and cached polygons for fast infill
-  clipping on multi-hundred-layer prints.
-- Supports reusable JSON presets via --preset and --save-preset.
+- Supports Standard Circular Mode and Lobed Anti-Rotation Mode with tangent
+  outer lobes, `outer_wall_min_walls`, `lobe_hollow_void`, `lobe_hollow_core`,
+  and deterministic all-lobe cycle scheduling.
 """
 
-import argparse
 import json
 import math
 import os
 import re
-import sys
-import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+import orca
 from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -91,6 +83,10 @@ class GCodeRebarProcessor:
         self.config = SlicerConfig()
         self.lines: List[str] = []
         self._clip_poly_cache: Dict[Tuple[float, float, int], Polygon] = {}
+        self.logs: List[str] = []
+
+    def _log(self, msg: str) -> None:
+        self.logs.append(msg)
 
     @property
     def lobes_enabled(self) -> bool:
@@ -156,7 +152,6 @@ class GCodeRebarProcessor:
             self.config.z_hop = max(0.0, self.params.z_hop_override)
 
     def calc_extrusion(self, length: float, layer_height: float, width: float, mult: float = 1.0) -> float:
-        """Capsule cross-section volumetric extrusion math matching OrcaSlicer."""
         if length <= 0 or layer_height <= 0:
             return 0.0
         area = (width - layer_height) * layer_height + math.pi * ((layer_height / 2.0) ** 2)
@@ -165,7 +160,6 @@ class GCodeRebarProcessor:
         return volume / filament_area
 
     def safe_feedrate(self, desired_f: float, layer_height: float, width: float, mult: float = 1.0) -> float:
-        """Caps feedrate (mm/min) so volumetric flow respects filament_max_volumetric_speed even when over-extruding."""
         area = (width - layer_height) * layer_height + math.pi * ((layer_height / 2.0) ** 2)
         effective_area = area * mult
         if effective_area <= 0:
@@ -267,11 +261,6 @@ class GCodeRebarProcessor:
     def _build_wall_exclusion(
         self, outer_walls: List[LineString], inner_walls: List[LineString]
     ) -> Optional[Polygon]:
-        """
-        Builds a combined wall exclusion mask with separate clearances for:
-        - Model outside wall (`Outer wall`): at least `outer_wall_min_walls * w` from wall edge
-        - Inner/overhang walls: `wall_clearance` from wall edge
-        """
         w = self.config.line_width
         buffers: List[Polygon] = []
 
@@ -289,7 +278,6 @@ class GCodeRebarProcessor:
         return unary_union(buffers)
 
     def compute_candidate_tube_centers(self, all_layers_data: List[dict]) -> List[Tuple[float, float]]:
-        """Generates a centered grid of candidate tube centers across the infill bounding box."""
         if self.params.manual_coords:
             return self.params.manual_coords
 
@@ -302,7 +290,7 @@ class GCodeRebarProcessor:
 
         merged = unary_union(all_infill)
         minx, miny, maxx, maxy = merged.bounds
-        print(f"    Infill X/Y bounding box: X=[{minx:.1f}, {maxx:.1f}], Y=[{miny:.1f}, {maxy:.1f}]")
+        self._log(f"Infill X/Y bounding box: X=[{minx:.1f}, {maxx:.1f}], Y=[{miny:.1f}, {maxy:.1f}]")
 
         spacing = self.params.grid_spacing
         span_x = maxx - minx
@@ -326,7 +314,6 @@ class GCodeRebarProcessor:
         sparse_infill: List[LineString],
         solid_infill: List[LineString],
     ) -> Optional[Polygon]:
-        """Uses morphological closing to bridge infill gaps while respecting outer/inner wall clearances."""
         combined_infill = sparse_infill + solid_infill
         if not combined_infill:
             return None
@@ -346,12 +333,6 @@ class GCodeRebarProcessor:
     def _build_lobed_polygon_at_offset(
         self, cx: float, cy: float, radial_offset: float, inset_from_tip: float = 0.0
     ) -> Polygon:
-        """
-        Builds a closed lobed polygon whose valleys sit tangent to `base_outer_r + radial_offset`
-        (minus `inset_from_tip` for inner lobed walls/clipping).
-        At cos(k*theta) = -1 (valley): r = base_outer_r + radial_offset - inset_from_tip.
-        At cos(k*theta) = +1 (peak):   r = base_outer_r + radial_offset - inset_from_tip + 2*A.
-        """
         base_outer_r = self.params.diameter / 2.0
         amp = self.params.lobe_amplitude
         lobes = self.params.interlock_lobes
@@ -366,7 +347,6 @@ class GCodeRebarProcessor:
         return Polygon(pts)
 
     def _build_lobe_wedge_mask(self, cx: float, cy: float, lobe_idx: int) -> Polygon:
-        """Creates an angular sector mask covering only lobe `lobe_idx` (± pi / N around its peak angle)."""
         n = self.params.interlock_lobes
         max_r = (
             (self.params.diameter / 2.0)
@@ -385,11 +365,6 @@ class GCodeRebarProcessor:
         return Polygon(pts)
 
     def _build_lobe_cycle_order(self) -> List[int]:
-        """
-        Builds a permutation of all `0 .. N-1` lobes ordered so consecutive picks
-        step across opposite/distant sides of the tube and every lobe appears
-        exactly once per cycle.
-        """
         n = self.params.interlock_lobes
         if n <= 0:
             return []
@@ -424,12 +399,6 @@ class GCodeRebarProcessor:
         return order
 
     def _select_target_lobes_for_layer(self, layer_idx: int) -> List[int]:
-        """
-        Selects which lobe index(es) to fill on `layer_idx` so that:
-        - Every lobe `0 .. N-1` is guaranteed to be filled within each cycle of
-          `cycle = max(1, hollow_layers + 1)` layers (no lobe is left out).
-        - No individual lobe exceeds `hollow_layers` skipped layers between fills.
-        """
         n = self.params.interlock_lobes
         if n <= 0:
             return []
@@ -465,10 +434,6 @@ class GCodeRebarProcessor:
     def resolve_unbroken_tube_schedules(
         self, layers_meta: List[dict], candidates: List[Tuple[float, float]]
     ) -> Tuple[Dict[int, List[Tuple[float, float]]], List[Tuple[Tuple[float, float], int, int]]]:
-        """
-        Determines continuous, unbroken vertical layer spans for each valid tube so
-        there are zero breaks or missing layers inside the infill region.
-        """
         w = self.config.line_width
         if self.lobes_enabled:
             num_lobe_walls = self.effective_lobe_walls
@@ -539,23 +504,17 @@ class GCodeRebarProcessor:
         return per_layer_tubes, tube_summaries
 
     def is_interlock_layer(self, layer_idx: int) -> bool:
-        """Returns True on layers that get the extra outer interlocking flange wall (standard mode)."""
         if self.params.interlock_interval <= 0:
             return False
         return (layer_idx % self.params.interlock_interval) == 0
 
     def is_core_fill_layer(self, layer_idx: int) -> bool:
-        """
-        Leaves the central core hollow for `hollow_layers` consecutive layers,
-        then fills the core on the next layer (cycle length = hollow_layers + 1).
-        """
         if self.params.hollow_layers < 0:
             return False
         cycle = self.params.hollow_layers + 1
         return ((layer_idx + 1) % cycle) == 0
 
     def _get_tube_clip_polygon(self, cx: float, cy: float, extra_wall: int) -> Polygon:
-        """Returns a cached clip polygon matching the outer boundary of the tube + lobes."""
         mode_flag = 2 if self.lobes_enabled else extra_wall
         key = (cx, cy, mode_flag)
         poly = self._clip_poly_cache.get(key)
@@ -580,7 +539,6 @@ class GCodeRebarProcessor:
     def _order_tubes_nearest_neighbor(
         tubes: List[Tuple[float, float]], start_xy: Tuple[float, float]
     ) -> List[Tuple[float, float]]:
-        """Greedily orders active_tubes by shortest Euclidean distance from current nozzle position."""
         if len(tubes) <= 1:
             return list(tubes)
 
@@ -602,7 +560,6 @@ class GCodeRebarProcessor:
     def _travel_with_retract(
         self, x1: float, y1: float, x2: float, y2: float, cur_z: float
     ) -> List[str]:
-        """Performs retraction, Z-hop lift, XY travel, Z-hop restore, and unretraction."""
         dist = math.hypot(x2 - x1, y2 - y1)
         if dist < 0.8:
             return [f"G0 X{x2:.3f} Y{y2:.3f} F{self.config.travel_speed:.1f}\n"]
@@ -632,7 +589,6 @@ class GCodeRebarProcessor:
         cur_y: float,
         flow_mult: float = 1.0,
     ) -> Tuple[List[str], float, float]:
-        """Emits G1 extrusion moves around a Polygon's exterior boundary."""
         coords = list(poly.exterior.coords)
         if len(coords) < 2:
             return [], cur_x, cur_y
@@ -660,7 +616,6 @@ class GCodeRebarProcessor:
         cur_x: float,
         cur_y: float,
     ) -> Tuple[List[str], float, float]:
-        """Fills the central circular core cylinder and injects an over-extruded Z-hop molten plug."""
         w = self.config.line_width
         core_f = self.safe_feedrate(
             self.config.infill_speed, layer_height, w, self.params.core_flow_multiplier
@@ -715,17 +670,6 @@ class GCodeRebarProcessor:
         cur_z: float,
         last_xy: Tuple[float, float],
     ) -> Tuple[List[str], Tuple[float, float], bool]:
-        """
-        Lobed tube architecture (active ONLY when --use-lobes is selected):
-        1. Prints circular tube walls (`wall_count`) when `lobe_tube_walls` is True.
-        2. Prints >= 2 concentric lobed walls whose valleys sit tangent to the tube's
-           outer wall rather than intertwining with it.
-        3. Fills K = ceil(lobes / (hollow_layers + 1)) opposite/evenly-spaced lobe
-           pockets per layer (covering all `0 .. N-1` lobes across each cycle) unless
-           `lobe_hollow_void` is True.
-        4. Fills the central circular core + Z-hop plug on cycle unless
-           `lobe_hollow_core` is True.
-        """
         cx, cy = center
         w = self.config.line_width
         base_outer_r = self.params.diameter / 2.0
@@ -868,10 +812,6 @@ class GCodeRebarProcessor:
         cur_z: float,
         last_xy: Tuple[float, float],
     ) -> Tuple[List[str], Tuple[float, float], bool]:
-        """
-        Dispatches to lobed multi-wall + rotating opposite-lobe fill ONLY when
-        --use-lobes is enabled; otherwise runs the exact circular tube logic unchanged.
-        """
         if self.lobes_enabled:
             return self._generate_lobed_tube_gcode(
                 center, layer_idx, layer_height, cur_z, last_xy
@@ -936,11 +876,6 @@ class GCodeRebarProcessor:
         layer_height: float,
         active_tubes: List[Tuple[float, float]],
     ) -> Tuple[List[str], int, int]:
-        """
-        Orders active_tubes by nearest-neighbor from the nozzle position at the start of
-        sparse infill, injects tube walls (+ core/lobe fills) with Z-hop travel moves,
-        and clips sparse infill via Shapely STRtree spatial indexing.
-        """
         if not active_tubes:
             return layer_lines, 0, 0
 
@@ -1034,47 +969,23 @@ class GCodeRebarProcessor:
 
         return out_lines, clipped_count, cores_filled
 
-    def process(self) -> None:
-        t0 = time.perf_counter()
-        print(f"[1/4] Loading {self.input_path}...")
+    def process(self) -> str:
+        self.logs.clear()
+        self._log(f"Loading {self.input_path}...")
         self.load_and_parse_config()
 
         if not self.config.relative_e:
-            print("ERROR: Input G-code uses absolute extrusion (M82). Enable 'Use relative E distances' (M83) in OrcaSlicer.")
-            sys.exit(1)
+            raise ValueError(
+                "Input G-code uses absolute extrusion (M82). Enable 'Use relative E distances' (M83) in OrcaSlicer."
+            )
 
         outer_gap_mm = max(0.0, self.params.outer_wall_min_walls) * self.config.line_width
-        print(
-            f"      Parsed config: nozzle={self.config.nozzle_diameter}mm, "
-            f"line_width={self.config.line_width}mm, flow={self.config.extrusion_multiplier}, "
-            f"retract={self.config.retract_length}mm, z_hop={self.config.z_hop}mm, "
+        self._log(
+            f"Config: nozzle={self.config.nozzle_diameter}mm, line_width={self.config.line_width}mm, "
             f"outer_wall_gap>={outer_gap_mm:.2f}mm ({self.params.outer_wall_min_walls:g}w), "
             f"inner_clearance={self.params.wall_clearance:.2f}mm"
         )
-        if self.lobes_enabled:
-            tube_walls_str = f"tube_walls={self.params.wall_count} (ON)" if self.params.lobe_tube_walls else "tube_walls=OFF"
-            lobe_fill_str = "lobe_void=HOLLOW" if self.params.lobe_hollow_void else "lobe_void=FILLED"
-            core_fill_str = "core=HOLLOW" if self.params.lobe_hollow_core else f"core=FILLED (every {max(1, self.params.hollow_layers + 1)} layers)"
-            cycle = max(1, self.params.hollow_layers + 1)
-            lobes_per_layer = math.ceil(self.params.interlock_lobes / cycle)
-            print(
-                f"      Tube config [LOBED MODE]: diameter={self.params.diameter}mm, "
-                f"lobes={self.params.interlock_lobes} (amp={self.params.lobe_amplitude}mm, "
-                f"lobe_walls={self.effective_lobe_walls}, {tube_walls_str}), "
-                f"{lobe_fill_str} (~{lobes_per_layer} lobe(s)/layer across {cycle}-layer cycle), {core_fill_str}, "
-                f"core_flow={self.params.core_flow_multiplier:.2f}x, "
-                f"plug_zhop={self.params.plug_zhop}mm @ {self.params.plug_flow_multiplier:.2f}x"
-            )
-        else:
-            print(
-                f"      Tube config [CIRCULAR MODE]: diameter={self.params.diameter}mm, "
-                f"walls={self.params.wall_count}, hollow_layers={self.params.hollow_layers} "
-                f"(core fill every {self.params.hollow_layers + 1} layers), "
-                f"core_flow={self.params.core_flow_multiplier:.2f}x, "
-                f"plug_zhop={self.params.plug_zhop}mm @ {self.params.plug_flow_multiplier:.2f}x"
-            )
 
-        print("[2/4] Analyzing layer geometry & infill boundaries...")
         header, layers, footer = self.split_into_layers()
         prev_z = 0.0
         layers_meta = []
@@ -1094,9 +1005,6 @@ class GCodeRebarProcessor:
             })
             prev_z = z
 
-        print(f"      Total layers parsed: {len(layers_meta)}")
-
-        print("[3/4] Scheduling unbroken vertical tubes & clipping infill (STRtree accelerated)...")
         candidates = self.compute_candidate_tube_centers(layers_meta)
         per_layer_tubes, tube_summaries = self.resolve_unbroken_tube_schedules(layers_meta, candidates)
 
@@ -1117,194 +1025,84 @@ class GCodeRebarProcessor:
             total_cores_filled += cores_cnt
             modified_layers.append(new_layer_lines)
 
-        print(f"      Unbroken vertical tubes scheduled: {len(tube_summaries)}")
-        for (tx, ty), start_l, end_l in tube_summaries:
-            z_start = layers_meta[start_l]["z"]
-            z_end = layers_meta[end_l]["z"]
-            print(
-                f"        -> Tube at X={tx:.2f}, Y={ty:.2f} | "
-                f"Layers {start_l + 1}..{end_l + 1} (Z={z_start:.2f}mm -> {z_end:.2f}mm, {end_l - start_l + 1} unbroken layers)"
-            )
-        print(
-            f"      Layers with tubes: {total_tube_layers} | "
-            f"Infill segments clipped: {total_clipped_segs} | "
-            f"Interior fill events: {total_cores_filled}"
+        summary = (
+            f"Scheduled {len(tube_summaries)} unbroken tube(s) across {total_tube_layers} layer(s); "
+            f"clipped {total_clipped_segs} infill segment(s); {total_cores_filled} interior fill event(s)."
         )
+        self._log(summary)
 
-        print(f"[4/4] Writing modified G-code to {self.output_path}...")
         with open(self.output_path, "w", encoding="utf-8") as f:
             f.writelines(header)
             for l_lines in modified_layers:
                 f.writelines(l_lines)
             f.writelines(footer)
 
-        elapsed = time.perf_counter() - t0
-        print(f"Done in {elapsed:.2f}s! Drag '{self.output_path}' into OrcaSlicer to preview.")
+        return summary
 
 
-def parse_coords_arg(raw: str) -> List[Tuple[float, float]]:
-    if not raw:
-        return []
-    coords = []
-    for pair in raw.split(";"):
-        pair = pair.strip()
-        if not pair:
+def _apply_config_to_params(params: TubeParams, cfg: dict) -> None:
+    if "core_flow" in cfg and "core_flow_multiplier" not in cfg:
+        cfg = dict(cfg)
+        cfg["core_flow_multiplier"] = cfg.pop("core_flow")
+    if "plug_flow" in cfg and "plug_flow_multiplier" not in cfg:
+        cfg = dict(cfg)
+        cfg["plug_flow_multiplier"] = cfg.pop("plug_flow")
+    if "z_hop" in cfg and "z_hop_override" not in cfg:
+        cfg = dict(cfg)
+        cfg["z_hop_override"] = cfg.pop("z_hop")
+
+    valid_fields = {f.name for f in TubeParams.__dataclass_fields__.values()}
+    for k, v in cfg.items():
+        if k not in valid_fields:
             continue
-        x_str, y_str = pair.split(",")
-        coords.append((float(x_str.strip()), float(y_str.strip())))
-    return coords
+        if k == "manual_coords" and isinstance(v, list):
+            params.manual_coords = [(float(pt[0]), float(pt[1])) for pt in v]
+        elif k == "lobe_walls" and v is not None:
+            params.lobe_walls = max(2, int(v))
+        elif k == "outer_wall_min_walls" and v is not None:
+            params.outer_wall_min_walls = max(0.0, float(v))
+        elif k == "lobe_amplitude" and v is not None:
+            params.lobe_amplitude = max(0.0, float(v))
+        elif k == "plug_zhop" and v is not None:
+            params.plug_zhop = max(0.0, float(v))
+        else:
+            setattr(params, k, v)
 
 
-def load_preset_file(preset_path: str) -> dict:
-    if not os.path.isfile(preset_path):
-        print(f"Error: Preset file not found: {preset_path}", file=sys.stderr)
-        sys.exit(1)
-    with open(preset_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    if not isinstance(data, dict):
-        print("Error: Preset JSON must be an object/dictionary.", file=sys.stderr)
-        sys.exit(1)
-    return data
+class RebarPostProcessCapability(orca.slicing.SlicingPipelineCapabilityBase):
+    def get_name(self) -> str:
+        return "Reinforcement Tubes (G-Code Post-Process)"
+
+    def execute(self, ctx) -> orca.PluginResult:
+        if ctx.step != orca.slicing.Step.psGCodePostProcess:
+            return orca.PluginResult.success("Skipped non-post-process step")
+
+        gcode_path = getattr(ctx, "gcode_path", "")
+        if not gcode_path or not os.path.isfile(gcode_path):
+            return orca.PluginResult.error(f"G-code path not found: {gcode_path}")
+
+        params = TubeParams()
+        raw_cfg = self.get_config()
+        if raw_cfg:
+            try:
+                cfg = json.loads(raw_cfg)
+                if isinstance(cfg, dict):
+                    _apply_config_to_params(params, cfg)
+            except Exception as exc:
+                return orca.PluginResult.error(f"Invalid JSON config: {exc}")
+
+        try:
+            processor = GCodeRebarProcessor(gcode_path, gcode_path, params)
+            summary = processor.process()
+            return orca.PluginResult.success(summary)
+        except Exception as exc:
+            return orca.PluginResult.error(f"Rebar tube post-processing failed: {exc}")
 
 
-def save_preset_file(preset_path: str, params: TubeParams) -> None:
-    payload = asdict(params)
-    payload["manual_coords"] = [[x, y] for x, y in params.manual_coords]
-    with open(preset_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
-    print(f"Saved preset to '{preset_path}'.")
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Standalone G-Code Reinforcement Tube Generator")
-    parser.add_argument("input_gcode", nargs="?", help="Path to existing .gcode file")
-    parser.add_argument("-o", "--output", help="Output .gcode path (default: <input>_rebar.gcode)")
-    parser.add_argument("--in-place", action="store_true", help="Overwrite the input file directly")
-    parser.add_argument("--preset", type=str, default="", help="Path to JSON preset file to load parameters from")
-    parser.add_argument("--save-preset", type=str, default="", help="Save resolved parameters to a JSON preset file")
-    parser.add_argument("--diameter", type=float, default=None, help="Base tube outer diameter in mm (default: 6.0)")
-    parser.add_argument("--walls", type=int, default=None, help="Base concentric circular tube wall count (default: 2)")
-    parser.add_argument("--spacing", type=float, default=None, help="Auto-grid spacing in mm (default: 25.0)")
-    parser.add_argument("--clearance", type=float, default=None, help="Min clearance from inner/overhang walls in mm (default: 1.5)")
-    parser.add_argument("--outer-wall-walls", type=float, default=None, help="Min gap from model outside wall in wall widths, e.g. 1.0 for >= 1 wall (default: 1.0)")
-    parser.add_argument("--interlock-interval", type=int, default=None, help="Circular mode: add extra outer flange wall every N layers (default: 2)")
-    parser.add_argument("--use-lobes", action="store_true", default=None, help="Enable multi-wall lobed tube + staggered opposite-lobe fill mode")
-    parser.add_argument("--no-lobes", action="store_true", help="Disable lobed mode and use standard circular tubes")
-    parser.add_argument("--interlock-lobes", type=int, default=None, help="Number of radial lobes/teeth when --use-lobes is active (default: 6)")
-    parser.add_argument("--lobe-amplitude", type=float, default=None, help="Radial amplitude in mm of each lobe (default: 1.10)")
-    parser.add_argument("--lobe-walls", type=int, default=None, help="Number of concentric lobed walls when --use-lobes is active, min 2 (default: 2)")
-    parser.add_argument("--tube-walls", action="store_true", default=None, help="When using lobes, also print inner circular tube walls to create a lobe void")
-    parser.add_argument("--no-tube-walls", action="store_true", help="When using lobes, omit inner circular tube walls")
-    parser.add_argument("--hollow-void", action="store_true", default=None, help="When using lobes, leave lobe pockets hollow (skip lobe-void fill)")
-    parser.add_argument("--fill-void", action="store_true", help="Re-enable lobe-void fill when using lobes")
-    parser.add_argument("--hollow-core", action="store_true", default=None, help="When using lobes, leave center circular core empty (skip core & plug fill)")
-    parser.add_argument("--fill-core", action="store_true", help="Re-enable center circular core & plug fill when using lobes")
-    parser.add_argument("--hollow-layers", type=int, default=None, help="Max hollow skip layers before core / individual lobe repeats (default: 3)")
-    parser.add_argument("--core-flow", type=float, default=None, help="Flow multiplier for core & lobe-void fill, e.g. 1.15 for 115%% (default: 1.05)")
-    parser.add_argument("--plug-zhop", type=float, default=None, help="Slight Z-hop lift in mm when injecting molten center plug (default: 0.15)")
-    parser.add_argument("--plug-flow", type=float, default=None, help="Over-extrusion multiplier for molten center plug, e.g. 1.35 for 135%% (default: 1.35)")
-    parser.add_argument("--overlap", type=float, default=None, help="Infill-to-tube wall interlock overlap fraction (default: 0.20)")
-    parser.add_argument("--closing-radius", type=float, default=None, help="Morphological closing radius in mm to bridge sparse infill gaps (default: 8.0)")
-    parser.add_argument("--z-hop", type=float, default=None, help="Override Z-hop lift height in mm during travel moves (default: parsed from G-code)")
-    parser.add_argument("--coords", type=str, default=None, help="Manual tube X,Y coordinates separated by semicolons, e.g. '110,110;135,110'")
-    args = parser.parse_args()
-
-    params = TubeParams()
-
-    if args.preset:
-        preset_data = load_preset_file(args.preset)
-        print(f"Loaded preset from '{args.preset}'")
-        if "core_flow" in preset_data and "core_flow_multiplier" not in preset_data:
-            preset_data["core_flow_multiplier"] = preset_data.pop("core_flow")
-        if "plug_flow" in preset_data and "plug_flow_multiplier" not in preset_data:
-            preset_data["plug_flow_multiplier"] = preset_data.pop("plug_flow")
-        if "z_hop" in preset_data and "z_hop_override" not in preset_data:
-            preset_data["z_hop_override"] = preset_data.pop("z_hop")
-
-        valid_fields = {f.name for f in TubeParams.__dataclass_fields__.values()}
-        for k, v in preset_data.items():
-            if k not in valid_fields:
-                print(f"Warning: Ignoring unknown preset key '{k}'", file=sys.stderr)
-                continue
-            if k == "manual_coords" and isinstance(v, list):
-                params.manual_coords = [(float(pt[0]), float(pt[1])) for pt in v]
-            else:
-                setattr(params, k, v)
-
-    if args.diameter is not None:
-        params.diameter = args.diameter
-    if args.walls is not None:
-        params.wall_count = args.walls
-    if args.spacing is not None:
-        params.grid_spacing = args.spacing
-    if args.clearance is not None:
-        params.wall_clearance = args.clearance
-    if args.outer_wall_walls is not None:
-        params.outer_wall_min_walls = max(0.0, args.outer_wall_walls)
-    if args.interlock_interval is not None:
-        params.interlock_interval = args.interlock_interval
-    if args.use_lobes:
-        params.use_lobes = True
-    if args.no_lobes:
-        params.use_lobes = False
-    if args.interlock_lobes is not None:
-        params.interlock_lobes = args.interlock_lobes
-    if args.lobe_amplitude is not None:
-        params.lobe_amplitude = max(0.0, args.lobe_amplitude)
-    if args.lobe_walls is not None:
-        params.lobe_walls = max(2, args.lobe_walls)
-    if args.tube_walls:
-        params.lobe_tube_walls = True
-    if args.no_tube_walls:
-        params.lobe_tube_walls = False
-    if args.hollow_void:
-        params.lobe_hollow_void = True
-    if args.fill_void:
-        params.lobe_hollow_void = False
-    if args.hollow_core:
-        params.lobe_hollow_core = True
-    if args.fill_core:
-        params.lobe_hollow_core = False
-    if args.hollow_layers is not None:
-        params.hollow_layers = args.hollow_layers
-    if args.core_flow is not None:
-        params.core_flow_multiplier = args.core_flow
-    if args.plug_zhop is not None:
-        params.plug_zhop = max(0.0, args.plug_zhop)
-    if args.plug_flow is not None:
-        params.plug_flow_multiplier = args.plug_flow
-    if args.overlap is not None:
-        params.interlock_overlap = args.overlap
-    if args.closing_radius is not None:
-        params.closing_radius = args.closing_radius
-    if args.z_hop is not None:
-        params.z_hop_override = args.z_hop
-    if args.coords is not None:
-        params.manual_coords = parse_coords_arg(args.coords)
-
-    if args.save_preset:
-        save_preset_file(args.save_preset, params)
-        if not args.input_gcode:
-            return
-
-    if not args.input_gcode:
-        parser.error("the following arguments are required: input_gcode (unless using --save-preset)")
-
-    if not os.path.isfile(args.input_gcode):
-        print(f"Error: File not found: {args.input_gcode}", file=sys.stderr)
-        sys.exit(1)
-
-    if args.in_place:
-        output_path = args.input_gcode
-    elif args.output:
-        output_path = args.output
-    else:
-        base, ext = os.path.splitext(args.input_gcode)
-        output_path = f"{base}_rebar{ext}"
-
-    processor = GCodeRebarProcessor(args.input_gcode, output_path, params)
-    processor.process()
-
-
-if __name__ == "__main__":
-    main()
+@orca.plugin
+class RebarTubesPlugin(orca.base):
+    def register_capabilities(self) -> None:
+        orca.request_permissions(
+            filesystem=[os.path.expanduser("~"), "C:\\"],
+        )
+        orca.register_capability(RebarPostProcessCapability)
