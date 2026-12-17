@@ -1,0 +1,150 @@
+"""Smoke test for orca_rebar_tubes.py.
+
+Runs the GCodeRebarProcessor against a synthetic OrcaSlicer-style G-code
+fixture (no real slicer needed). Requires only shapely:
+
+    python -m venv .venv && .venv/bin/pip install shapely
+    .venv/bin/python tests/test_smoke.py
+"""
+import os
+import re
+import sys
+import tempfile
+import types
+
+# --- Stub the OrcaSlicer plugin host API so the module imports standalone ---
+def _install_orca_stub():
+    orca = types.ModuleType("orca")
+    slicing = types.ModuleType("orca.slicing")
+
+    class Step:
+        psGCodePostProcess = "psGCodePostProcess"
+
+    class SlicingPipelineCapabilityBase:
+        def get_config(self):
+            return ""
+
+    class base:
+        pass
+
+    class PluginResult:
+        @staticmethod
+        def success(msg):
+            return ("success", msg)
+
+        @staticmethod
+        def error(msg):
+            return ("error", msg)
+
+    slicing.Step = Step
+    slicing.SlicingPipelineCapabilityBase = SlicingPipelineCapabilityBase
+    orca.base = base
+    orca.slicing = slicing
+    orca.PluginResult = PluginResult
+    orca.plugin = lambda cls: cls
+    orca.request_permissions = lambda **kw: None
+    orca.register_capability = lambda cap: None
+    sys.modules["orca"] = orca
+    sys.modules["orca.slicing"] = slicing
+
+
+_install_orca_stub()
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import orca_rebar_tubes as rt  # noqa: E402
+
+LAYER_HEIGHT = 0.2
+LAYERS = 5
+ORIGIN = 10.0
+SIZE = 40.0
+
+
+def make_gcode(absolute_e=False):
+    """Synthetic 40x40 mm box, 5 layers, outer wall perimeter + sparse infill."""
+    lo, hi = ORIGIN, ORIGIN + SIZE
+    lines = [
+        "; nozzle_diameter = 0.4\n",
+        "; filament_diameter = 1.75\n",
+        "; filament_flow_ratio = 1.0\n",
+        "; sparse_infill_line_width = 0.42\n",
+        "; sparse_infill_speed = 100\n",
+        "; inner_wall_speed = 60\n",
+        "; travel_speed = 300\n",
+        "; retraction_length = 0.8\n",
+        "; retraction_speed = 40\n",
+        "; z_hop = 0.4\n",
+        "; filament_max_volumetric_speed = 15\n",
+        "M82\n" if absolute_e else "M83\n",
+    ]
+    for i in range(LAYERS):
+        z = (i + 1) * LAYER_HEIGHT
+        lines.append(";LAYER_CHANGE\n")
+        lines.append(f";Z:{z:.3f}\n")
+        lines.append(f";HEIGHT:{LAYER_HEIGHT:.6f}\n")
+        lines.append(";TYPE:Outer wall\n")
+        lines.append(f"G0 X{lo:.3f} Y{lo:.3f}\n")
+        for x, y in [(hi, lo), (hi, hi), (lo, hi), (lo, lo)]:
+            lines.append(f"G1 X{x:.3f} Y{y:.3f} E0.50000 F3600.0\n")
+        lines.append(";TYPE:Sparse infill\n")
+        # Horizontal lines every 5 mm; the y=30 line passes through the tube center.
+        for y in (20.0, 25.0, 30.0, 35.0, 40.0):
+            lines.append(f"G0 X12.000 Y{y:.3f}\n")
+            lines.append(f"G1 X48.000 Y{y:.3f} E0.50000 F6000.0\n")
+    lines.append("; EXECUTABLE_BLOCK_END\n")
+    lines.append("; filament used[0] = 1.00\n")
+    return "".join(lines)
+
+
+def run_processor(gcode_text, params=None):
+    with tempfile.TemporaryDirectory() as td:
+        in_path = os.path.join(td, "fixture.gcode")
+        out_path = os.path.join(td, "fixture_rebar.gcode")
+        with open(in_path, "w", encoding="utf-8") as f:
+            f.write(gcode_text)
+        processor = rt.GCodeRebarProcessor(in_path, out_path, params or rt.TubeParams())
+        summary = processor.process()
+        with open(out_path, "r", encoding="utf-8") as f:
+            output = f.read()
+        return summary, output
+
+
+def test_circular_mode():
+    summary, output = run_processor(make_gcode())
+    assert "Scheduled 1 unbroken tube(s) across 5 layer(s)" in summary, summary
+    assert "clipped 5 infill segment(s)" in summary, summary  # y=30 line, 5 layers
+    assert ";TYPE:Reinforcement tube wall\n" in output
+    assert ";TYPE:Reinforcement tube wall (interlock flange)\n" in output  # layers 0,2,4
+    assert ";TYPE:Reinforcement tube core fill\n" in output  # layer 3 (hollow_layers=3)
+    assert ";TYPE:Reinforcement tube molten center plug\n" in output
+    # Header/footer preserved
+    assert output.startswith("; nozzle_diameter = 0.4\n")
+    assert "; EXECUTABLE_BLOCK_END\n" in output
+    assert "; filament used[0] = 1.00\n" in output
+    print("PASS circular mode:", summary)
+
+
+def test_lobed_mode():
+    params = rt.TubeParams(use_lobes=True, interlock_lobes=4, lobe_amplitude=0.9,
+                           diameter=4.0, grid_spacing=25.0)
+    summary, output = run_processor(make_gcode(), params)
+    assert "Scheduled 1 unbroken tube(s)" in summary, summary
+    assert "4-lobe x2 walls" in output
+    assert ";TYPE:Reinforcement tube inner circular walls\n" in output
+    assert ";TYPE:Reinforcement tube lobe-void fill" in output
+    print("PASS lobed mode:", summary)
+
+
+def test_absolute_extrusion_rejected():
+    try:
+        run_processor(make_gcode(absolute_e=True))
+    except ValueError as exc:
+        assert "M82" in str(exc)
+        print("PASS M82 rejection:", exc)
+    else:
+        raise AssertionError("expected ValueError for M82 input")
+
+
+if __name__ == "__main__":
+    test_circular_mode()
+    test_lobed_mode()
+    test_absolute_extrusion_rejected()
+    print("All smoke tests passed.")
