@@ -599,6 +599,31 @@ def test_slice_time_lobed():
     print("PASS slice-time lobed:", result.message)
 
 
+def test_config_ui():
+    """Config UI: has_config_ui True, HTML has controls for every field,
+    get_default_config returns full defaults, None values keep defaults."""
+    cap = rt.RebarTubeSliceCapability()
+    assert cap.has_config_ui() is True
+    html = cap.get_config_ui()
+    assert "<select" in html and 'data-key="resin_hole_surfaces"' in html
+    assert 'data-key="use_lobes"' in html and 'type="checkbox"' in html
+    assert 'data-key="diameter"' in html and 'type="number"' in html
+    # every UI field has a control and a description
+    for key, kind, label, desc, *_ in rt._CONFIG_UI_FIELDS:
+        assert f'data-key="{key}"' in html, key
+        assert f"<b>{label}</b>" in html, label
+    # defaults dict matches TubeParams
+    defaults = cap.get_default_config()
+    p = rt.TubeParams()
+    for f in rt.TubeParams.__dataclass_fields__.values():
+        assert defaults[f.name] == getattr(p, f.name), f.name
+    # None from an empty UI field keeps the dataclass default
+    params = rt.TubeParams()
+    rt._apply_config_to_params(params, {"diameter": None, "wall_count": 3})
+    assert params.diameter == 6.0 and params.wall_count == 3
+    print("PASS config UI: controls + defaults + None-skip")
+
+
 if __name__ == "__main__":
     test_circular_mode()
     test_lobed_mode()
@@ -610,4 +635,5 @@ if __name__ == "__main__":
     test_slice_time_pos_prepare_infill()
     test_slice_time_skin_and_hole_ring()
     test_slice_time_lobed()
+    test_config_ui()
     print("All smoke tests passed.")

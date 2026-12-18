@@ -1214,6 +1214,8 @@ def _apply_config_to_params(params: TubeParams, cfg: dict) -> None:
     for k, v in cfg.items():
         if k not in valid_fields:
             continue
+        if v is None:
+            continue  # empty field in the config UI -> keep the dataclass default
         if k == "manual_coords" and isinstance(v, list):
             params.manual_coords = [(float(pt[0]), float(pt[1])) for pt in v]
         elif k == "lobe_walls" and v is not None:
@@ -1288,6 +1290,193 @@ def _host_expolygon_to_shapely(expoly) -> Polygon:
     return Polygon(pts)
 
 
+
+# ----------------------------------------------------------------------
+# Plugin config UI (HTML form replacing the default JSON editor)
+# ----------------------------------------------------------------------
+
+_CONFIG_UI_FIELDS = [
+    # (key, kind, label, description[, options])
+    ("diameter", "number", "Tube diameter (mm)",
+     "Base outer diameter of each reinforcement tube."),
+    ("wall_count", "number", "Wall count",
+     "Number of concentric walls forming the tube perimeter."),
+    ("grid_spacing", "number", "Grid spacing (mm)",
+     "Spacing between auto-placed tubes; the grid is centered on the part."),
+    ("wall_clearance", "number", "Wall clearance (mm)",
+     "Minimum clearance kept from inner/overhang walls."),
+    ("outer_wall_min_walls", "number", "Outer wall min walls",
+     "Minimum gap from the model's outside wall, measured in wall widths (1.0 = at least one wall)."),
+    ("interlock_overlap", "number", "Interlock overlap",
+     "Fraction of line width that infill overlaps into the active outer wall."),
+    ("interlock_interval", "number", "Interlock interval (layers)",
+     "Standard mode: add one extra outer flange wall every N layers."),
+    ("use_lobes", "bool", "Use lobes",
+     "Enable the lobed anti-rotation mode (requires at least 3 lobes and a positive amplitude)."),
+    ("interlock_lobes", "number", "Lobe count",
+     "Number of radial lobes/teeth around the tube when lobes are enabled."),
+    ("lobe_amplitude", "number", "Lobe amplitude (mm)",
+     "Radial height of each lobe; larger values make deeper anti-rotation teeth."),
+    ("lobe_walls", "number", "Lobe walls",
+     "Concentric walls for the lobed perimeter (minimum 2)."),
+    ("lobe_tube_walls", "bool", "Lobe tube walls",
+     "Also print inner circular tube walls. Off means the lobes alone are the outer wall, leaving the interior fully open for resin."),
+    ("lobe_hollow_void", "bool", "Hollow lobe voids",
+     "Skip filling the pockets between the lobes."),
+    ("lobe_hollow_core", "bool", "Hollow core",
+     "Leave the central circular core empty (skip core fill and plug)."),
+    ("hollow_layers", "number", "Hollow layers",
+     "Maximum number of hollow skip layers before the core/lobe pattern repeats."),
+    ("core_flow_multiplier", "number", "Core flow multiplier",
+     "Flow multiplier for core and lobe-void fill (1.05 = 105%)."),
+    ("plug_zhop", "number", "Plug Z-hop (mm)",
+     "Slight Z-hop lift at the tube center when injecting the molten plug."),
+    ("plug_flow_multiplier", "number", "Plug flow multiplier",
+     "Over-extrusion multiplier for the vertical molten center plug."),
+    ("closing_radius", "number", "Closing radius (mm)",
+     "Morphological closing radius used to bridge gaps in the infill."),
+    ("z_hop_override", "number", "Z-hop override (mm)",
+     "Optional override for the travel Z-hop height; leave empty to use the slicer value."),
+    ("resin_hole_diameter", "number", "Resin hole diameter (mm)",
+     "Diameter of the resin injection hole over each tube; 0 disables resin mode."),
+    ("resin_hollow_interior", "bool", "Hollow resin interior",
+     "Leave the tube bore hollow so resin fills it solid instead of printing core fill."),
+    ("resin_hole_surfaces", "select", "Resin hole surfaces",
+     "Which part surfaces get an injection hole over each tube.",
+     [("top", "Top only"), ("bottom", "Bottom only"), ("both", "Both"), ("none", "None")]),
+]
+
+
+def _config_ui_html() -> str:
+    """HTML form for the plugin config: dropdowns for enums, number boxes for
+    numerics, checkboxes for booleans, each with a description."""
+    rows = []
+    for spec in _CONFIG_UI_FIELDS:
+        key, kind, label, desc = spec[0], spec[1], spec[2], spec[3]
+        if kind == "bool":
+            control = (
+                f'<label class="check"><input type="checkbox" data-key="{key}" '
+                f'data-kind="bool"><span>{label}</span></label>'
+            )
+        elif kind == "select":
+            opts = "".join(f'<option value="{v}">{t}</option>' for v, t in spec[4])
+            control = f'<select data-key="{key}" data-kind="select">{opts}</select>'
+        else:
+            control = (
+                f'<input type="number" data-key="{key}" data-kind="number" '
+                f'step="any" placeholder="default">'
+            )
+        rows.append(
+            f'<div class="field">'
+            f'<div class="control">{control}</div>'
+            f'<div class="desc"><b>{label}</b><br>{desc}</div>'
+            f'</div>'
+        )
+
+    body = "\n".join(rows)
+    style = """
+:root { color-scheme: light dark; }
+body { margin: 0; padding: 12px; font-family: system-ui, sans-serif;
+       background: var(--orca-bg, #fff); color: var(--orca-fg, #111); }
+h1 { font-size: 15px; margin: 0 0 10px; }
+.field { display: grid; grid-template-columns: 170px 1fr; gap: 10px;
+         align-items: start; padding: 7px 0;
+         border-bottom: 1px solid var(--orca-border, #ddd); }
+.control { display: flex; }
+.control input, .control select {
+  width: 100%; box-sizing: border-box; padding: 5px 7px;
+  border: 1px solid var(--orca-border, #ccc); border-radius: 5px;
+  background: var(--orca-bg, #fff); color: var(--orca-fg, #111); font-size: 13px; }
+label.check { display: flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; }
+.desc { font-size: 12px; color: var(--orca-muted, #666); line-height: 1.35; }
+.desc b { color: var(--orca-fg, #111); font-size: 13px; }
+.buttons { margin-top: 12px; display: flex; gap: 8px; align-items: center; }
+.buttons button { padding: 6px 14px; border-radius: 5px;
+  border: 1px solid var(--orca-border, #ccc);
+  background: var(--orca-bg, #fff); color: var(--orca-fg, #111);
+  cursor: pointer; font-size: 13px; }
+.buttons button.primary { background: var(--orca-accent, #0a84ff);
+  color: var(--orca-accent-fg, #fff); border-color: transparent; }
+#status { font-size: 12px; color: var(--orca-muted, #666); }
+"""
+
+    script = """
+(function () {
+  var defaults = {
+    diameter: 6.0, wall_count: 2, grid_spacing: 25.0, wall_clearance: 1.5,
+    outer_wall_min_walls: 1.0, interlock_overlap: 0.20, interlock_interval: 2,
+    use_lobes: false, interlock_lobes: 6, lobe_amplitude: 1.10, lobe_walls: 2,
+    lobe_tube_walls: true, lobe_hollow_void: false, lobe_hollow_core: false,
+    hollow_layers: 3, core_flow_multiplier: 1.05, plug_zhop: 0.15,
+    plug_flow_multiplier: 1.35, closing_radius: 8.0, z_hop_override: null,
+    resin_hole_diameter: 0.0, resin_hollow_interior: true, resin_hole_surfaces: "top"
+  };
+  var controls = Array.prototype.slice.call(document.querySelectorAll("[data-key]"));
+
+  function setControl(el, value) {
+    if (el.getAttribute("data-kind") === "bool") {
+      el.checked = value === true;
+    } else {
+      el.value = (value === null || value === undefined) ? "" : String(value);
+    }
+  }
+
+  function applyConfig(cfg) {
+    cfg = cfg || {};
+    controls.forEach(function (el) {
+      var key = el.getAttribute("data-key");
+      var value = Object.prototype.hasOwnProperty.call(cfg, key) ? cfg[key] : defaults[key];
+      setControl(el, value);
+    });
+  }
+
+  function collect() {
+    var cfg = {};
+    controls.forEach(function (el) {
+      var key = el.getAttribute("data-key");
+      var kind = el.getAttribute("data-kind");
+      if (kind === "bool") {
+        cfg[key] = el.checked;
+      } else if (kind === "select") {
+        cfg[key] = el.value;
+      } else {
+        var raw = el.value.trim();
+        if (raw === "") { cfg[key] = null; }
+        else { var n = parseFloat(raw); cfg[key] = isNaN(n) ? null : n; }
+      }
+    });
+    return cfg;
+  }
+
+  function setStatus(text) {
+    var s = document.getElementById("status");
+    if (s) s.textContent = text;
+  }
+
+  window.orca.onConfig(applyConfig);
+
+  document.getElementById("save").addEventListener("click", function () {
+    window.orca.saveConfig(collect());
+    setStatus("Saved.");
+  });
+  document.getElementById("restore").addEventListener("click", function () {
+    window.orca.restoreDefaults();
+    setStatus("Defaults restored.");
+  });
+})();
+"""
+
+    return f"""<style>{style}</style>
+<h1>Rebar Reinforcement Tubes \u2014 Configuration</h1>
+{body}
+<div class="buttons">
+  <button id="save" class="primary">Save</button>
+  <button id="restore">Restore defaults</button>
+  <span id="status"></span>
+</div>
+<script>{script}</script>"""
+
+
 class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
     """Slice-time reinforcement tube generator.
 
@@ -1300,6 +1489,16 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
 
     def get_name(self) -> str:
         return "Reinforcement Tubes (Slice-Time)"
+
+    def has_config_ui(self) -> bool:
+        return True
+
+    def get_config_ui(self) -> str:
+        return _config_ui_html()
+
+    def get_default_config(self) -> dict:
+        p = TubeParams()
+        return {f.name: getattr(p, f.name) for f in TubeParams.__dataclass_fields__.values()}
 
     def _load_params(self):
         params = TubeParams()
