@@ -1388,31 +1388,25 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
             return orca.ExecutionResult.success("No tube positions fit the part")
 
         # Inject tube footprint surfaces into each layer's slices.
-        # Skin detection: at posSlice the hook runs AFTER slicing, so region.slices
-        # surfaces are already typed (stTop/stBottom/stInternalSolid/...). We use that
-        # to (a) stop the tube wall before the top/bottom skin and (b) ring the resin
-        # hole only where it passes through solid material.
+        # At posSlice the surfaces are UNTYPED (is_top/is_bottom/is_solid all False),
+        # so we detect skin layers by index: layer 0 = bottom skin, layer n-1 = top skin.
+        # The tube wall stops before these; the resin-hole ring goes on every layer
+        # (the hole is a continuous channel through all layers).
         host = orca.host
         injected = 0
         rings = 0
-        skin_layers = 0
         for idx, m in enumerate(layers_meta):
             layer = m["layer"]
             region = layer.regions()[0] if layer.regions() else None
             if region is None:
                 continue
-            slice_surfs = list(region.slices.surfaces)
-            is_skin = any(s.is_top() or s.is_bottom() for s in slice_surfs)
-            is_solid_layer = any(s.is_solid() for s in slice_surfs)
-            if is_skin:
-                skin_layers += 1
+            is_skin = (idx == 0 or idx == n_layers - 1)
             if idx < 2 or idx >= n_layers - 2:
-                _dbg(f"  layer {idx}: skin={is_skin} solid={is_solid_layer} n_surfaces={len(slice_surfs)}")
+                _dbg(f"  layer {idx}: skin={is_skin} n_surfaces={len(list(region.slices.surfaces))}")
 
             new_surfaces = []
             for cx, cy in tube_centers:
-                # Tube wall ring: INNER layers only — stop before the top/bottom skin so
-                # the tube does not reach the outer surfaces.
+                # Tube wall ring: INNER layers only — stop before the top/bottom skin.
                 if not is_skin:
                     outer_r = base_r + line_width
                     poly = Point(cx, cy).buffer(outer_r, resolution=32)
@@ -1425,9 +1419,9 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                     new_surfaces.append(surf)
                     injected += 1
 
-                # Single perimeter ring around the resin hole, on layers where the hole
-                # passes through solid material (skin + solid-infill transition layers).
-                if hole_r > 0 and hole_surfaces != "none" and is_solid_layer:
+                # Single perimeter ring around the resin hole on every layer where the
+                # tube exists (the hole is a continuous channel through all layers).
+                if hole_r > 0 and hole_surfaces != "none":
                     outer = Point(cx, cy).buffer(hole_r + line_width, resolution=32)
                     inner = Point(cx, cy).buffer(hole_r, resolution=32)
                     annulus = outer.difference(inner)
@@ -1448,7 +1442,7 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
 
         return orca.ExecutionResult.success(
             f"Injected {injected} tube wall surface(s) + {rings} resin-hole ring(s) "
-            f"across {n_layers} layer(s); {skin_layers} skin layer(s) skipped for walls")
+            f"across {n_layers} layer(s); 2 skin layer(s) skipped for walls")
 
     # ------------------------------------------------------------------
     # posPrepareInfill: subtract bores and resin holes from fill surfaces
