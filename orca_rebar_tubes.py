@@ -1349,6 +1349,7 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
         if all_polys.is_empty:
             return orca.ExecutionResult.skipped("Empty slices")
         minx, miny, maxx, maxy = all_polys.bounds
+        _dbg(f"_at_pos_slice: bbox=({minx:.2f},{miny:.2f})-({maxx:.2f},{maxy:.2f}) layers={n_layers}")
 
         # Candidate tube centers (grid over infill bbox)
         params_obj = params
@@ -1378,6 +1379,8 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                     valid += 1
             if valid >= 2:
                 tube_centers.append((cx, cy))
+
+        _dbg(f"_at_pos_slice: candidates={len(candidates)} tube_centers={len(tube_centers)} {tube_centers}")
 
         if not tube_centers:
             return orca.ExecutionResult.success("No tube positions fit the part")
