@@ -1449,8 +1449,10 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                         edited.append(surf)
                         continue
 
-                    # Subtract tube bores (hollow interior) when resin_hollow_interior
-                    if params.resin_hollow_interior:
+                    # Subtract tube bores (hollow interior) from SPARSE INFILL only.
+                    # Top/bottom stay solid (except the small resin hole) so the bore
+                    # is capped, not open at full width.
+                    if params.resin_hollow_interior and surf.surface_type == host.stInternal:
                         for cx, cy in self._tube_centers_for_layer(params, layer, idx):
                             bore = Point(cx, cy).buffer(bore_r, resolution=32)
                             sp = sp.difference(bore)
