@@ -1,136 +1,140 @@
 # OrcaSlicer Reinforcement Tube Generator Plugin
 
-An OrcaSlicer **plugin** that generates continuous, unbroken vertical reinforcement tubes across sparse infill **at slice time**, clips infill paths around each tube footprint, and optionally punches resin-injection holes through the part's surfaces.
+An OrcaSlicer **plugin** that generates continuous, unbroken vertical reinforcement tubes **at slice time**. Tubes are injected during slicing (via the `posSlice` / `posPrepareInfill` pipeline steps), so they appear in the **G-code preview** and print on the Slice button — no post-processing step needed.
 
-Runs during slicing via the `posSlice` / `posPrepareInfill` pipeline steps, so tubes are generated **before** G-code export and appear in the **G-code preview**. No post-processing step is needed.
+Two tube architectures:
+* **Circular mode** — concentric circular tube walls.
+* **Lobed anti-rotation mode** — lobed teeth around the tube that key it against rotation, with optional resin injection.
 
-## Requirements
+## Supported operating systems
 
-* OrcaSlicer with Python plugin support (plugin host provides the `orca` module)
-* Python 3.12+ (declared in the PEP 723 header of `orca_rebar_tubes.py`)
-* `shapely` (declared plugin dependency)
-* G-code sliced with **relative extrusion (M83)** enabled
+The plugin is pure Python (3.12+) + `shapely`, running inside OrcaSlicer's plugin host, so it works wherever OrcaSlicer's plugin support works:
+
+| OS | Status |
+|---|---|
+| **Linux** | ✅ Tested (Flatpak OrcaSlicer 2.5.4, `com.orcaslicer.OrcaSlicer`) |
+| **Windows** | Expected to work (OrcaSlicer plugin host); not yet tested |
+| **macOS** | Expected to work (OrcaSlicer plugin host); not yet tested |
+
+Notes:
+* On **Flatpak Linux**, the plugin directory is `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/` and the bundled Python packages live under `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/python/packages/` (`shapely` is provided there).
+* OrcaSlicer must have **Python plugin support** enabled (the plugin host provides the `orca` module).
 
 ## Installation
 
-1. In OrcaSlicer, open **Plugins** and install/point to `orca_rebar_tubes.py` (or this repo folder).
-2. Enable the plugin.
-3. Add the plugin to your slicer pipeline (print setting `slicing_pipeline_plugin`).
-4. Slice a part normally. The plugin injects tube geometry during slicing; tubes appear in the preview and in the exported G-code.
+1. In OrcaSlicer, open **Plugins** (Plugins → Manage Plugins / plugin settings).
+2. Install the plugin by pointing it at `orca_rebar_tubes.py` (or this repo folder).
+3. Enable the plugin and its **Reinforcement Tubes (Slice-Time)** capability.
+4. Add the plugin to your slicer pipeline: in print settings, set `slicing_pipeline_plugin` to the plugin (pipeline hooks only fire when this setting is non-empty).
+5. Slice a part normally. Tubes appear in the preview and in the exported G-code.
 
-## Configuration
+### Flatpak manual install (alternative)
 
-The plugin reads a JSON config entered in the plugin's config field. Precedence: built-in `TubeParams` defaults -> JSON config. Legacy aliases `core_flow`, `plug_flow`, `z_hop` are remapped to `core_flow_multiplier`, `plug_flow_multiplier`, `z_hop_override`. Unknown keys are ignored. Some values are clamped (see table).
+Copy `orca_rebar_tubes.py` into the Flatpak plugin directory:
 
-### Parameter Reference
+```bash
+mkdir -p ~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py
+cp orca_rebar_tubes.py ~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/
+```
+
+Then restart OrcaSlicer and enable the plugin as above.
+
+## Usage
+
+1. **Configure** the plugin: open its configuration in the Plugins dialog. The plugin ships an **HTML config UI** (dropdowns for enums, number inputs for numeric values, checkboxes for booleans, each with a description). Use **Save** to store and **Restore defaults** to reset.
+2. **Choose a mode:**
+   * Circular: leave `use_lobes` off.
+   * Lobed: turn on `use_lobes`, set `interlock_lobes` (≥ 3) and `lobe_amplitude` (> 0).
+3. **Placement:** the auto grid is centered on the part's infill bounding box (`grid_spacing`). For exact placement (or an even tube count), use `manual_coords` (`[[x, y], ...]` in mm).
+4. **Resin injection (optional):** set `resin_hole_diameter` (e.g. 0.4 mm) and `resin_hole_surfaces` (`top` / `bottom` / `both` / `none`). The bore stays hollow so resin fills the tube solid.
+5. **Slice.** Check the plugin's summary line (tube wall surfaces, resin-hole rings, lobe-pocket fills) and inspect the preview before printing.
+
+## Before / After
+
+A 30 mm cube sliced with two lobed tubes (`diameter: 6`, `interlock_lobes: 6`, `lobe_amplitude: 1.1`, resin hole 0.4 mm, both surfaces):
+
+| Before (plain sparse infill) | After (reinforcement tubes) |
+|---|---|
+| ![Cube before](images/cube_before.png) | ![Cube after](images/cube_after.png) |
+
+> **Screenshot slots:** place your OrcaSlicer preview screenshots at `images/cube_before.png` (plain slice, no tubes) and `images/cube_after.png` (with tubes injected). See `images/README.md` for what to capture.
+
+## Configuration reference
+
+The HTML config UI exposes every parameter below; the stored config is sparse and defaults are applied on read.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `diameter` | float (mm) | `6.0` | Base outer diameter of each tube. The lobed valleys are tangent to `diameter / 2`; peaks extend beyond it by `2 * lobe_amplitude`. |
-| `wall_count` | int | `2` | Number of concentric circular walls per tube (circular mode, and inner walls in lobed mode when `lobe_tube_walls` is true). |
-| `grid_spacing` | float (mm) | `25.0` | Spacing between auto-placed tubes on the centered grid. Must be larger than the tube footprint plus clearance, or tubes overlap/reject. |
-| `wall_clearance` | float (mm) | `1.5` | Minimum clearance kept from inner/overhang walls. Tubes whose footprint violates it on any layer are dropped. |
-| `outer_wall_min_walls` | float (wall widths) | `1.0` | Minimum gap from the model's outside wall, in wall widths (clamped >= 0). `1.0` = at least one wall of clearance. |
-| `interlock_overlap` | float (fraction of line width) | `0.20` | How much sparse infill overlaps into the active outer wall for interlock strength. 0 = no overlap (weakest). |
-| `interlock_interval` | int (layers) | `2` | In circular mode, every N layers an extra outer flange wall is added (mechanical keying between layers). |
-| `use_lobes` | bool | `false` | Enable lobed anti-rotation mode. Requires `interlock_lobes >= 3` and `lobe_amplitude > 0`, otherwise falls back to circular. |
-| `interlock_lobes` | int | `6` | Number of radial lobes/teeth when lobed mode is active. |
-| `lobe_amplitude` | float (mm) | `1.10` | Radial amplitude of each lobe (clamped >= 0). Peak radius = `diameter/2 + 2 * lobe_amplitude`. |
-| `lobe_walls` | int | `2` | Concentric walls for the lobed perimeter (clamped >= 2). |
-| `lobe_tube_walls` | bool | `true` | In lobed mode, also print inner circular tube walls, creating the lobe void between them. |
-| `lobe_hollow_void` | bool | `false` | When true (lobed mode), skip lobe-pocket fill - leaves the lobe voids empty. |
-| `lobe_hollow_core` | bool | `false` | When true (lobed mode), leave the center core empty (skip core fill and plug). |
-| `hollow_layers` | int (layers) | `3` | Max consecutive hollow layers before core fill / lobe cycle repeats. Larger = more hollow, less interlock. |
-| `core_flow_multiplier` | float | `1.05` | Flow multiplier for core and lobe-void fill (1.05 = 105%). |
-| `plug_zhop` | float (mm) | `0.15` | Z-hop lift at the tube center when injecting the molten plug (clamped >= 0). |
+| `diameter` | float (mm) | `6.0` | Base outer diameter of each tube. Lobed valleys are tangent to `diameter / 2`; peaks extend beyond it. |
+| `wall_count` | int | `2` | Concentric walls forming the tube perimeter. |
+| `grid_spacing` | float (mm) | `25.0` | Spacing between auto-placed tubes; grid centered on the part. |
+| `wall_clearance` | float (mm) | `1.5` | Minimum clearance kept from inner/overhang walls. |
+| `outer_wall_min_walls` | float (wall widths) | `1.0` | Minimum gap from the model's outside wall, in wall widths. |
+| `interlock_overlap` | float | `0.20` | Fraction of line width that infill overlaps into the active outer wall. |
+| `interlock_interval` | int (layers) | `2` | Circular mode: extra outer flange wall every N layers. |
+| `use_lobes` | bool | `false` | Enable lobed anti-rotation mode (needs `interlock_lobes >= 3` and `lobe_amplitude > 0`). |
+| `interlock_lobes` | int | `6` | Number of radial lobes/teeth. |
+| `lobe_amplitude` | float (mm) | `1.10` | Radial height of each lobe. |
+| `lobe_walls` | int | `2` | Concentric walls for the lobed perimeter (min 2). |
+| `lobe_tube_walls` | bool | `true` | Also print inner circular tube walls. Off = lobes alone are the outer wall, interior fully open for resin. |
+| `lobe_hollow_void` | bool | `false` | When true, leave the lobe pockets empty. When false, pockets print solid. |
+| `lobe_hollow_core` | bool | `false` | Leave the central circular core empty. |
+| `hollow_layers` | int | `3` | Hollow skip layers before the core/lobe pattern repeats. |
+| `core_flow_multiplier` | float | `1.05` | Flow multiplier for core and lobe-void fill. |
+| `plug_zhop` | float (mm) | `0.15` | Z-hop lift at the tube center when injecting the molten plug. |
 | `plug_flow_multiplier` | float | `1.35` | Over-extrusion multiplier for the vertical molten center plug. |
-| `closing_radius` | float (mm) | `8.0` | Morphological closing radius used to bridge infill gaps when building each layer's safe zone. Should be >= your sparse infill spacing. |
-| `z_hop_override` | float or null | `null` | Override for travel Z-hop height (mm). `null` = use the slicer's `z_hop` from the G-code. |
-| `resin_hole_diameter` | float (mm) | `0.0` | Resin injection hole diameter. `0` = resin mode disabled; `> 0` enables it. Must be smaller than the tube's inner bore diameter. |
-| `resin_hollow_interior` | bool | `true` | With resin mode on: `true` = bore fully hollow on every layer (no core fill/plug) so resin fills the tube solid; `false` = core fill prints on lower layers, tube top left open as injection port. |
-| `resin_hole_surfaces` | string | `"top"` | Which part surfaces get a hole over each tube: `"top"`, `"bottom"`, `"both"`, or `"none"`. Invalid values fall back to `"top"`. |
-| `manual_coords` | list of `[x, y]` | `[]` | Exact tube placement in mm, bypassing the auto grid. Empty = auto grid. |
+| `closing_radius` | float (mm) | `8.0` | Morphological closing radius used to bridge gaps in the infill. |
+| `z_hop_override` | float or null | `null` | Optional travel Z-hop override; empty = slicer value. |
+| `resin_hole_diameter` | float (mm) | `0.0` | Resin injection hole diameter; 0 disables resin mode. |
+| `resin_hollow_interior` | bool | `true` | Leave the tube bore hollow so resin fills it solid. |
+| `resin_hole_surfaces` | string | `"top"` | Which surfaces get an injection hole: `top` / `bottom` / `both` / `none`. |
+| `manual_coords` | list of `[x, y]` | `[]` | Exact tube placement in mm, bypassing the auto grid. |
 
-### Example Configs
+### Example configs
 
-* `heavy_duty.json` - circular, 8 mm tubes, 3 walls.
-* `high_torque.json` - lobed, 4 mm tubes, 4 lobes, tight spacing (8.8 mm) and clearance (0.42 mm).
-* `cube_2tubes_lobed_resin.json` - two 4 mm lobed tubes with manual placement and a 0.4 mm resin hole in the top surface.
+* `heavy_duty.json` — circular, 8 mm tubes.
+* `high_torque.json` — lobed, 4 mm tubes, 4 lobes, tight spacing.
+* `cube_2tubes_lobed_resin.json` — two lobed tubes via `manual_coords` with a 0.4 mm top resin hole.
 
-## Tube Architectures
+## Tube architectures
 
-### Circular Mode (`"use_lobes": false`)
+### Circular mode (`use_lobes: false`)
 * Concentric circular walls (`wall_count`) around each tube center.
-* Every `interlock_interval` layers, one extra outer flange wall.
-* Every `hollow_layers + 1` layers, fills the inner core and injects an over-extruded Z-hop molten plug at the center.
+* Tube walls are injected on **inner layers only** — they stop before the top/bottom skin layers.
+* Resin-hole ring (perimeter wall around the hole) is printed on **skin layers only**; the hole itself is punched through all solid surfaces so the channel stays continuous.
 
-### Lobed Anti-Rotation Mode (`"use_lobes": true`)
-* Requires `interlock_lobes >= 3` and `lobe_amplitude > 0` (otherwise falls back to circular).
-* `lobe_walls` (min 2) concentric lobed walls; valleys tangent to `diameter / 2`, peaks extend by `2 * lobe_amplitude`.
-* Optionally prints inner circular tube walls (`lobe_tube_walls`).
-* Cycles lobes across each `hollow_layers + 1` cycle, filling lobe pockets unless `lobe_hollow_void` is true.
-* Fills the central core and Z-hop plug on the cycle unless `lobe_hollow_core` is true.
+### Lobed anti-rotation mode (`use_lobes: true`)
+* Requires `interlock_lobes >= 3` and `lobe_amplitude > 0`.
+* Lobed footprint: cosine-modulated radius `base_r + lobe_amplitude * (1 + cos(lobes * theta))`.
+* `lobe_tube_walls: true` prints inner circular tube walls, creating the lobe void; `false` means the lobes alone are the outer wall (interior fully open for resin).
+* When `lobe_hollow_void: false`, the pockets (teeth) between the lobed outer wall and the inner tube wall print **solid**.
 
-## Resin Injection Mode
+## Resin injection mode
 
 Set `resin_hole_diameter` (mm, default `0.0` = disabled) to enable resin injection: the tube bore is left open so you can pour resin into each tube after printing, and the resin fills the tube solid.
 
-* `resin_hollow_interior: true` (default): the bore stays fully hollow on every layer - no core fill or molten plug is printed, so resin fills the entire tube.
-* `resin_hollow_interior: false`: core fill/plug still prints on lower layers, but the top layer of each tube is left open as the injection port.
+* `resin_hollow_interior: true` (default): the bore stays fully hollow on every layer, so resin fills the entire tube.
+* `resin_hollow_interior: false`: core fill still prints on lower layers; the tube top is left open as the injection port.
 
-The injection port is always left clear at the top of each tube when resin mode is active, in both circular and lobed modes.
-
-`resin_hole_surfaces` controls which part surfaces get a hole punched over each tube bore so resin can reach it:
-
-* `"top"` (default): a hole is punched through the part's Top surface layer(s) over each tube.
-* `"bottom"`: a hole is punched through the Bottom surface layer(s).
-* `"both"`: holes in both surfaces.
-* `"none"`: no surface holes (bore stays sealed by the part's own surfaces).
-
-The hole diameter equals `resin_hole_diameter`. Surface infill lines crossing the hole are split around it (the clip accounts for extrusion width, so the opening is exactly the requested diameter), and a **single-wall perimeter ring** is printed around each hole to seal the rim.
-
-Because tubes are often embedded inside the part (they stop below the solid surface layers), the plugin also punches a **vertical resin channel** through the solid/surface layers between the tube ends and the model's actual top/bottom surface layers, so the bore connects to the surface hole.
+`resin_hole_surfaces` controls which part surfaces get a hole over each tube: `"top"`, `"bottom"`, `"both"`, or `"none"`. The hole is punched through all solid surfaces so the channel is continuous; a single-wall perimeter ring seals the rim on skin layers.
 
 ## Placement
 
-* Auto-generated centered grid over the sparse-infill bounding box (`grid_spacing`); a tube is kept only where its full footprint fits every layer's safe zone (morphological closing with `closing_radius`, minus wall exclusion from `outer_wall_min_walls` and `wall_clearance`).
-* The auto grid is centered on the infill bounding box, so it yields an **odd** number of tubes (1, 3, 5, ...). For an even count (e.g. exactly 2 tubes), use `manual_coords`.
-* `manual_coords` (`[[x, y], ...]`) bypasses the grid for exact placement.
-* On small parts, large `grid_spacing` or `wall_clearance` can yield zero tubes - lower them or use `manual_coords`.
-
-## Limitations
-
-* **Relative extrusion only.** Input G-code must use M83; the processor hard-fails on M82.
-* **OrcaSlicer G-code format.** Layer/feature parsing depends on OrcaSlicer markers (`;LAYER_CHANGE`, `;TYPE:`, `;Z:`, `;HEIGHT:`, footer markers). Format changes in future OrcaSlicer versions can break parsing.
-* **In-place processing.** The sliced file is overwritten; there is no separate output file.
-* **Tubes must be unbroken.** A tube run needs at least 2 contiguous layers where its footprint fits the safe zone; runs broken by wall exclusion are split into separate tubes.
-* **Auto grid parity.** The centered grid always produces an odd tube count; use `manual_coords` for even counts.
-* **Lobed mode gating.** `use_lobes` alone is not enough - `interlock_lobes >= 3` and `lobe_amplitude > 0` are required, else circular mode is used.
-* **Resin hole sizing.** `resin_hole_diameter` must be smaller than the tube's inner bore, or the hole will be wider than the bore and defeat the perimeter ring.
-* **Single material.** The plugin emits single-extruder moves; it does not handle multi-material or color-change G-code.
-* **No cancellation/preview integration.** The plugin runs synchronously at post-process; large parts with many tubes can take noticeable time.
-
-## Suggested Guidelines
-
-* **Resin hole:** 0.3-0.5 mm is a good starting point for resin injection; keep it well below the bore diameter. Use `"both"` if you want to inject from either face, `"top"` for a single clean port.
-* **Tube diameter vs. part size:** on a 30 mm cube, 4 mm tubes with `manual_coords` spaced ~15 mm apart fit comfortably; scale `diameter` and spacing with part size.
-* **`closing_radius`** should be at least your sparse infill spacing so the safe zone bridges gaps between infill lines.
-* **`interlock_overlap`** 0.20-0.25 gives strong mechanical interlock without excessive overlap into walls.
-* **`hollow_layers`** 2-3 balances hollow (resin flow) against interlock frequency; lower = more frequent core/plug cycles.
-* **Small parts:** reduce `grid_spacing` and `wall_clearance`, or place tubes with `manual_coords`.
-* **Verify:** check the plugin's success summary (`Scheduled N tube(s) ... clipped N infill segment(s) ... punched N surface hole segment(s)`) and inspect the G-code or OrcaSlicer preview before printing.
+* Auto-generated centered grid over the infill bounding box (`grid_spacing`); a tube is kept only where its footprint fits at least 2 layers.
+* The centered grid yields an **odd** number of tubes (1, 3, 5, ...). For an even count (e.g. exactly 2 tubes), use `manual_coords`.
+* On small parts, large `grid_spacing` or `wall_clearance` can yield zero tubes — lower them or use `manual_coords`.
 
 ## Troubleshooting
 
-* **Error: absolute extrusion (M82)** - enable "Use relative E distances" in OrcaSlicer printer settings, re-slice, re-run.
-* **Zero/few tubes on small parts** - increase `grid_spacing` on large parts or lower `grid_spacing`/`wall_clearance` on small ones; verify via the plugin summary and preview.
-* **No resin hole appears** - confirm `resin_hole_diameter > 0`, `resin_hole_surfaces` is not `"none"`, and the tube actually reaches (or is channeled to) the model's surface layers; check the summary's `punched N surface hole segment(s)` count.
-* **Infill collides with tube walls in preview** - raise `interlock_overlap` (~0.20-0.25) and tune `closing_radius` to your infill spacing.
-* **Lobes not filled** - ensure `lobe_hollow_void: false`, `interlock_lobes >= 3`, `lobe_amplitude > 0`, and inspect a full `hollow_layers + 1` cycle.
+* **No tubes appear** — confirm the plugin capability is enabled and `slicing_pipeline_plugin` is set; check `rebar_debug.log` in the plugin directory (bbox, candidates, tube centers).
+* **Zero/few tubes on small parts** — lower `grid_spacing` / `wall_clearance`, or place tubes with `manual_coords`.
+* **No resin hole appears** — confirm `resin_hole_diameter > 0` and `resin_hole_surfaces` is not `"none"`.
+* **Lobes not filled** — ensure `lobe_hollow_void` is unchecked and `lobe_tube_walls` is on (pockets only exist when there is an inner tube wall).
+* **Debug log** — set `REBAR_DEBUG=0` to disable `rebar_debug.log`.
 
 ## Testing
 
-No OrcaSlicer needed - a smoke test runs the processor against a synthetic G-code fixture with a stubbed plugin host:
+No OrcaSlicer needed — a smoke test runs the slice-time capability against a stubbed plugin host with synthetic layers:
 
 ```bash
 python -m venv .venv
@@ -138,11 +142,12 @@ python -m venv .venv
 .venv/bin/python tests/test_smoke.py
 ```
 
-It verifies circular mode (tube scheduled across all layers, infill clipped, flange/core/plug markers present), lobed mode (lobe walls + void fill emitted), resin mode (hollow bore, surface holes, perimeter ring), embedded-tube channeling, and M82 rejection.
+It covers circular, lobed, resin, lobe-pocket fill, skin/hole-ring placement, and the config UI.
 
 ## Repo contents
 
-* `orca_rebar_tubes.py` - the entire plugin (~1100 lines).
-* `heavy_duty.json` - circular, 8 mm preset. `high_torque.json` - lobed, 4 mm preset. `cube_2tubes_lobed_resin.json` - two lobed tubes with resin hole.
-* `tests/test_smoke.py` - standalone smoke test (stubbed `orca` host).
+* `orca_rebar_tubes.py` — the entire plugin (slice-time capability + legacy G-code processor).
+* `heavy_duty.json`, `high_torque.json`, `cube_2tubes_lobed_resin.json` — example configs.
+* `tests/test_smoke.py` — standalone smoke test (stubbed `orca` host).
+* `images/` — before/after screenshots (see `images/README.md`).
 * `.gitignore` excludes `*.gcode` and `*.log`.
