@@ -1458,17 +1458,14 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                             sp = sp.difference(bore)
                             clipped += 1
 
-                    # Punch resin holes through top/bottom surfaces
-                    if hole_r > 0 and surfaces in ("top", "both", "bottom"):
-                        is_top = surf.is_top()
-                        is_bottom = surf.is_bottom()
-                        want_top = surfaces in ("top", "both")
-                        want_bottom = surfaces in ("bottom", "both")
-                        if (want_top and is_top) or (want_bottom and is_bottom):
-                            for cx, cy in self._tube_centers_for_layer(params, layer, idx):
-                                hole = Point(cx, cy).buffer(hole_r, resolution=32)
-                                sp = sp.difference(hole)
-                                holes_punched += 1
+                    # Punch resin hole through ALL solid surfaces (skins AND solid
+                    # transition layers) so the channel is continuous through every
+                    # surface layer, not just the stTop/stBottom skin.
+                    if hole_r > 0 and surfaces != "none" and surf.is_solid():
+                        for cx, cy in self._tube_centers_for_layer(params, layer, idx):
+                            hole = Point(cx, cy).buffer(hole_r, resolution=32)
+                            sp = sp.difference(hole)
+                            holes_punched += 1
 
                     new_ep = _shapely_to_host_expolygon(sp) if not sp.is_empty else None
                     if new_ep is not None:

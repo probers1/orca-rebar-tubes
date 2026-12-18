@@ -68,6 +68,9 @@ def _install_orca_stub():
         def is_bottom(self):
             return self.surface_type in ("stBottom", "stBottomBridge")
 
+        def is_solid(self):
+            return self.surface_type in ("stTop", "stBottom", "stBottomBridge", "stInternalSolid", "stInternalBridge")
+
     class SurfaceCollection:
         def __init__(self):
             self._surfaces = []
