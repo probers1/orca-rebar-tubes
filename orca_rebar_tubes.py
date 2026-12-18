@@ -962,6 +962,19 @@ class GCodeRebarProcessor:
                 cur_x, cur_y, cur_z = c.get("X", cur_x), c.get("Y", cur_y), c.get("Z", cur_z)
             out_lines.append(line)
 
+        # Single-wall perimeter around each hole: ring centered at hole_r + w/2
+        # so its inner edge lands exactly on the hole opening, sealing the rim.
+        w = self.config.line_width
+        rim_r = hole_r + (w / 2.0)
+        wall_f = self.safe_feedrate(self.config.wall_speed, layer_height, w)
+        out_lines.append(";TYPE:Reinforcement tube hole perimeter\n")
+        for center in hole_centers:
+            rim_poly = Point(center).buffer(rim_r, resolution=32)
+            ring_cmds, cur_x, cur_y = self._emit_polygon_ring(
+                rim_poly, layer_height, w, wall_f, cur_z, cur_x, cur_y, 1.0
+            )
+            out_lines.extend(ring_cmds)
+
         return out_lines, punched
 
     def rewrite_layer(

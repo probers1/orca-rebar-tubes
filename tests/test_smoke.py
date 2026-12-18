@@ -165,6 +165,8 @@ def test_resin_mode():
     assert ";TYPE:Reinforcement tube molten center plug\n" not in output
     # Walls still printed.
     assert ";TYPE:Reinforcement tube wall\n" in output
+    # Single-wall perimeter ring around the hole.
+    assert ";TYPE:Reinforcement tube hole perimeter\n" in output
     print("PASS resin mode (hollow bore):", summary)
 
 
