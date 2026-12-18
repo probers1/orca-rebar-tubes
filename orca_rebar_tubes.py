@@ -34,6 +34,18 @@ from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, P
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
+# Debug log file (written next to the plugin). Set REBAR_DEBUG=0 to disable.
+_DEBUG_LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rebar_debug.log")
+
+def _dbg(msg: str) -> None:
+    if os.environ.get("REBAR_DEBUG", "1") == "0":
+        return
+    try:
+        with open(_DEBUG_LOG_PATH, "a") as f:
+            f.write(msg + "\n")
+    except Exception:
+        pass
+
 
 @dataclass
 class SlicerConfig:
@@ -1278,13 +1290,14 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
     def _load_params(self):
         params = TubeParams()
         raw_cfg = self.get_config()
+        _dbg(f"_load_params: raw_cfg={raw_cfg!r}")
         if raw_cfg:
             try:
                 cfg = json.loads(raw_cfg)
                 if isinstance(cfg, dict):
                     _apply_config_to_params(params, cfg)
-            except Exception:
-                pass
+            except Exception as e:
+                _dbg(f"_load_params: config parse error: {e}")
         return params
 
     def _config_float(self, ctx, key, default):
@@ -1298,6 +1311,7 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
 
     def execute(self, ctx) -> "orca.ExecutionResult":
         step = ctx.step
+        _dbg(f"execute: step={step}")
         if step == orca.slicing.Step.posSlice:
             return self._at_pos_slice(ctx)
         if step == orca.slicing.Step.posPrepareInfill:
