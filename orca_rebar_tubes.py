@@ -3,10 +3,15 @@
 # dependencies = ["shapely"]
 #
 # [tool.orcaslicer.plugin]
+# identifier = "orca_rebar_tubes"
 # name = "Rebar Reinforcement Tubes"
-# description = "Generates continuous, unbroken vertical reinforcement tubes and clips sparse infill in exported G-code."
-# author = "Local"
-# version = "1.0.0"
+# summary = "Continuous vertical reinforcement tubes injected at slice time, with resin injection and lobed anti-rotation mode."
+# description = "Generates continuous, unbroken vertical reinforcement tubes at slice time, clips sparse infill around each tube, and optionally punches resin-injection holes through the part. Supports circular and lobed anti-rotation modes."
+# author = "probers1"
+# version = "1.1.0"
+# license = "MIT"
+# icon = "icon.svg"
+# keywords = ["rebar", "reinforcement", "resin", "infill", "tubes", "slicing"]
 # ///
 
 """

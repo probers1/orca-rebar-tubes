@@ -24,6 +24,10 @@ Notes:
 
 ## Installation
 
+**From OrcaCloud Plugin Hub** (recommended): once published, install directly from OrcaSlicer's Plugins dialog (Plugin Hub at cloud.orcaslicer.com).
+
+**From this repo:**
+
 1. In OrcaSlicer, open **Plugins** (Plugins → Manage Plugins / plugin settings).
 2. Install the plugin by pointing it at `orca_rebar_tubes.py` (or this repo folder).
 3. Enable the plugin and its **Reinforcement Tubes (Slice-Time)** capability.
@@ -40,6 +44,8 @@ cp orca_rebar_tubes.py ~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/or
 ```
 
 Then restart OrcaSlicer and enable the plugin as above.
+
+See `PUBLISHING.md` for publishing this plugin to OrcaCloud Plugin Hub (listing values, required fields, steps).
 
 ## Usage
 
