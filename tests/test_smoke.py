@@ -62,6 +62,12 @@ def _install_orca_stub():
             self.expolygon = expolygon
             self.extra_perimeters = 0
 
+        def is_top(self):
+            return self.surface_type == "stTop"
+
+        def is_bottom(self):
+            return self.surface_type in ("stBottom", "stBottomBridge")
+
     class SurfaceCollection:
         def __init__(self):
             self._surfaces = []
@@ -70,7 +76,6 @@ def _install_orca_stub():
         def surfaces(self):
             return list(self._surfaces)
 
-        @property
         def empty(self):
             return not self._surfaces
 
