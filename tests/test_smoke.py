@@ -29,11 +29,11 @@ def _install_orca_stub():
 
     class PluginResult:
         @staticmethod
-        def success(msg):
+        def Success(msg):
             return ("success", msg)
 
         @staticmethod
-        def error(msg):
+        def Error(msg):
             return ("error", msg)
 
     slicing.Step = Step
