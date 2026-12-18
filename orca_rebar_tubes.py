@@ -1325,7 +1325,7 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
         layers_meta = []
         for layer in layers:
             expolys = []
-            for ep in layer.lslices:
+            for ep in layer.lslices():
                 expolys.append(_host_expolygon_to_shapely(ep))
             expolys = [e for e in expolys if not e.is_empty]
             layers_meta.append({"layer": layer, "expolys": expolys})
@@ -1465,7 +1465,7 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
             return params.manual_coords
         # Derive from the layer's own slices bounding box
         xs, ys = [], []
-        for ep in layer.lslices:
+        for ep in layer.lslices():
             for p in ep.contour.points:
                 xs.append(_scaled_to_mm(p.x))
                 ys.append(_scaled_to_mm(p.y))
