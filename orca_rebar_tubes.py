@@ -10,7 +10,7 @@
 # author = "probers1"
 # version = "1.1.0"
 # license = "MIT"
-# icon = "icon.svg"
+# icon = "icon.png"
 # keywords = ["rebar", "reinforcement", "resin", "infill", "tubes", "slicing"]
 # ///
 

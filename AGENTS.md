@@ -36,7 +36,7 @@
 - `README.md` documents plugin usage, config, and resin injection mode; treat `TubeParams` and `_apply_config_to_params()` in the source as the authoritative parameter reference.
 - `tests/test_smoke.py`: standalone smoke test (stubbed `orca` host, synthetic layers) covering circular, lobed, resin, M82-rejection, and slice-time injection paths. Run with a venv containing shapely.
 - `.gitignore` excludes `*.gcode` and `*.log`; sample G-code files are not tracked.
-- `icon.svg`: bundled plugin icon (lobed tube cross-section), referenced by the PEP 723 header.
+- `icon.png` (256×256) + `icon.svg`: bundled plugin icon (lobed tube cross-section); PNG is what Plugin Hub accepts, referenced by the PEP 723 header.
 - `LICENSE` (MIT), `CHANGELOG.md`, `PUBLISHING.md`: OrcaCloud Plugin Hub publishing assets — `PUBLISHING.md` has the copy-paste listing values (name, description, SemVer version, compatible OrcaSlicer version, icon, plugin file, changelog, tags).
 - PEP 723 header `[tool.orcaslicer.plugin]` carries identifier/name/summary/description/author/version/license/icon/keywords — keep in sync with the Plugin Hub listing; bump version whenever plugin files change.
 - Deployed plugin dir: `/home/probers1/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/orca_rebar_tubes.py` (re-copy after every fix).

@@ -10,7 +10,7 @@ OrcaCloud Plugin Hub: https://cloud.orcaslicer.com → **Plugins** → **Create 
 | Description | Generates continuous, unbroken vertical reinforcement tubes at slice time, clips sparse infill around each tube, and optionally punches resin-injection holes through the part. Supports circular and lobed anti-rotation modes. |
 | Version | `1.1.0` (SemVer 2.0.0) |
 | Compatible OrcaSlicer version | `2.5.4` (tested on Linux Flatpak; plugin uses the slicing-pipeline API) |
-| Icon | `icon.svg` (repo root) |
+| Icon | `icon.png` (repo root, 256×256) |
 | Plugin files | `orca_rebar_tubes.py` (single `.py`, ~80 KB) |
 | Changelog | see `CHANGELOG.md` (must be ≤ 4000 characters) |
 | Tags | `rebar`, `reinforcement`, `resin`, `infill`, `tubes`, `slicing` (≤ 50 tags, ≤ 32 chars each) |
