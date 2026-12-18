@@ -1261,6 +1261,22 @@ def _lobed_polygon(cx: float, cy: float, base_r: float, radial_offset: float,
     return Polygon(pts)
 
 
+def _lobe_pocket_polygons(cx: float, cy: float, base_r: float, amp: float,
+                          lobes: int, line_width: float) -> List[Polygon]:
+    """Lobed pockets (teeth) between the lobed outer wall and the inner tube wall.
+
+    When `lobe_hollow_void` is False these pockets print solid (legacy behaviour);
+    when True they stay hollow. Returns the pocket polygons as shapely (mm).
+    """
+    outer = _lobed_polygon(cx, cy, base_r, 0.0, amp, lobes)
+    inner = Point(cx, cy).buffer(base_r + line_width, resolution=32)
+    pockets = outer.difference(inner)
+    if pockets.is_empty:
+        return []
+    geoms = list(pockets.geoms) if isinstance(pockets, MultiPolygon) else [pockets]
+    return [g for g in geoms if not g.is_empty and g.area > 0.0]
+
+
 def _shapely_to_host_expolygon(poly: Polygon):
     """Convert a shapely Polygon (mm) to an orca.host.ExPolygon (scaled int coords)."""
     host = orca.host
@@ -1614,6 +1630,7 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
         host = orca.host
         injected = 0
         rings = 0
+        pockets_filled = 0
         for idx, m in enumerate(layers_meta):
             layer = m["layer"]
             region = layer.regions()[0] if layer.regions() else None
@@ -1650,6 +1667,22 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                                 isurf.extra_perimeters = max(0, params_obj.wall_count - wall_loops)
                                 new_surfaces.append(isurf)
                                 injected += 1
+                            # Lobe-void fill: when lobe_hollow_void is False, print the
+                            # pockets (teeth) between the lobed outer wall and the inner
+                            # tube wall solid (legacy behaviour). Injected as
+                            # stInternalSolid so the slicer fills them; resin bore
+                            # subtraction later re-hollows them when resin_hollow_interior
+                            # is on. With lobe_tube_walls=False there is no inner wall and
+                            # the interior is fully open for resin, so no pockets exist.
+                            if not params_obj.lobe_hollow_void:
+                                for pocket in _lobe_pocket_polygons(
+                                    cx, cy, base_r, lobe_amp, lobe_n, line_width):
+                                    pep = _shapely_to_host_expolygon(pocket)
+                                    if pep is None:
+                                        continue
+                                    psurf = host.Surface(host.stInternalSolid, pep)
+                                    new_surfaces.append(psurf)
+                                    pockets_filled += 1
                     else:
                         outer_r = base_r + line_width
                         poly = Point(cx, cy).buffer(outer_r, resolution=32)
@@ -1686,7 +1719,8 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
 
         return orca.ExecutionResult.success(
             f"Injected {injected} tube wall surface(s) + {rings} resin-hole ring(s) "
-            f"across {n_layers} layer(s); 2 skin layer(s) skipped for walls")
+            f"+ {pockets_filled} lobe-pocket fill(s) across {n_layers} layer(s); "
+            f"2 skin layer(s) skipped for walls")
 
     # ------------------------------------------------------------------
     # posPrepareInfill: subtract bores and resin holes from fill surfaces
