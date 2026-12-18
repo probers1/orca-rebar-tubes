@@ -145,7 +145,7 @@ def _install_orca_stub():
 
 _install_orca_stub()
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import orca_rebar_tubes as rt  # noqa: E402
+import orca_rebar_tubes_any as rt  # noqa: E402
 
 LAYER_HEIGHT = 0.2
 LAYERS = 5
