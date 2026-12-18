@@ -23,9 +23,10 @@
 - Placement is an auto-generated centered grid over the sparse-infill bounding box; a tube is kept only where its full footprint fits every layer's safe zone. On small parts, large `grid_spacing` or `wall_clearance` can produce zero/few tubes; `manual_coords` bypasses the grid.
 - Tube comment markers in output: `;TYPE:Reinforcement tube wall`, `... (interlock flange)`, `... inner circular walls`, `... (N-lobe xM walls)`, `... core fill`, `... molten center plug`, `... lobe-void fill (lobes ...)`.
 - Resin injection mode: `resin_hole_diameter > 0` enables it. With `resin_hollow_interior: true` (default) the bore is fully hollow (no core fill/plug) so resin fills the tube solid; with `false`, core fill prints on lower layers but each tube's top layer stays open as the injection port. Applies to both circular and lobed modes.
+- Resin surface holes: `resin_hole_surfaces` (`"top"`/`"bottom"`/`"both"`/`"none"`, default `"top"`) punches a hole through the model's actual surface layers over each tube, plus a vertical channel through solid layers when the tube is embedded below the surface. Hole clip is buffered by half the extrusion width so the opening equals `resin_hole_diameter`; a single-wall perimeter ring (`;TYPE:Reinforcement tube hole perimeter`) seals each hole rim.
 
 ## Repo contents
-- `heavy_duty.json`: circular, 8 mm preset. `high_torque.json`: lobed, 4 mm preset (4 lobes, spacing 8.8, clearance 0.42).
+- `heavy_duty.json`: circular, 8 mm preset. `high_torque.json`: lobed, 4 mm preset (4 lobes, spacing 8.8, clearance 0.42). `cube_2tubes_lobed_resin.json`: two lobed tubes via `manual_coords` with a 0.4 mm top resin hole.
 - `README.md` documents plugin usage, config, and resin injection mode; treat `TubeParams` and `_apply_config_to_params()` in the source as the authoritative parameter reference.
 - `tests/test_smoke.py`: standalone smoke test (stubbed `orca` host, synthetic G-code fixture) covering circular, lobed, resin, and M82-rejection paths. Run with a venv containing shapely.
 - `.gitignore` excludes `*.gcode` and `*.log`; sample G-code files are not tracked.
