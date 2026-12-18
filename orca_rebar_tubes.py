@@ -1401,7 +1401,8 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                 if ep is None:
                     continue
                 surf = host.Surface(host.stPerimeter, ep)
-                surf.extra_perimeters = max(0, params_obj.wall_count)
+                # extra_perimeters ADDS to the region's wall_loops; total walls = wall_loops + extra.
+                surf.extra_perimeters = max(0, params_obj.wall_count - wall_loops)
                 new_surfaces.append(surf)
                 injected += 1
             if new_surfaces:
@@ -1438,7 +1439,7 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
         for idx, layer in enumerate(layers):
             for region in layer.regions():
                 fs = region.fill_surfaces
-                if fs.empty:
+                if fs.empty():
                     continue
                 edited = []
                 for surf in fs.surfaces:
@@ -1448,16 +1449,17 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                         edited.append(surf)
                         continue
 
-                    # Subtract tube bores (hollow interior)
-                    for cx, cy in self._tube_centers_for_layer(params, layer, idx):
-                        bore = Point(cx, cy).buffer(bore_r, resolution=32)
-                        sp = sp.difference(bore)
-                        clipped += 1
+                    # Subtract tube bores (hollow interior) when resin_hollow_interior
+                    if params.resin_hollow_interior:
+                        for cx, cy in self._tube_centers_for_layer(params, layer, idx):
+                            bore = Point(cx, cy).buffer(bore_r, resolution=32)
+                            sp = sp.difference(bore)
+                            clipped += 1
 
                     # Punch resin holes through top/bottom surfaces
                     if hole_r > 0 and surfaces in ("top", "both", "bottom"):
-                        is_top = surf.is_top
-                        is_bottom = surf.is_bottom
+                        is_top = surf.is_top()
+                        is_bottom = surf.is_bottom()
                         want_top = surfaces in ("top", "both")
                         want_bottom = surfaces in ("bottom", "both")
                         if (want_top and is_top) or (want_bottom and is_bottom):
