@@ -521,10 +521,11 @@ def test_slice_time_skin_and_hole_ring():
     })
     result = cap.execute(ctx)
     assert result.status == orca.PluginResult.Success, result.status
-    # Walls on 3 inner layers only (first/last are skins); rings on all 5 layers
-    # (the hole is a continuous channel through every layer).
+    # Walls on 3 inner layers only (first/last are skins); rings ONLY on the
+    # 2 skin layers (the hole itself is punched through all solid surfaces in
+    # posPrepareInfill, so the channel stays continuous without interior rings).
     assert "3 tube wall surface(s)" in result.message, result.message
-    assert "5 resin-hole ring(s)" in result.message, result.message
+    assert "2 resin-hole ring(s)" in result.message, result.message
     assert "2 skin layer(s) skipped" in result.message, result.message
     print("PASS slice-time skin+hole-ring:", result.message)
 

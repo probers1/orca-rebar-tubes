@@ -1463,9 +1463,10 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                         new_surfaces.append(surf)
                         injected += 1
 
-                # Single perimeter ring around the resin hole on every layer where the
-                # tube exists (the hole is a continuous channel through all layers).
-                if hole_r > 0 and hole_surfaces != "none":
+                # Resin-hole ring: only on surface (skin) layers, not through the
+                # interior of the tube. The hole itself is punched through all solid
+                # surfaces in posPrepareInfill; the ring is just the perimeter wall.
+                if hole_r > 0 and hole_surfaces != "none" and is_skin:
                     outer = Point(cx, cy).buffer(hole_r + line_width, resolution=32)
                     inner = Point(cx, cy).buffer(hole_r, resolution=32)
                     annulus = outer.difference(inner)
