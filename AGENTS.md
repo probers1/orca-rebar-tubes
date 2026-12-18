@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## Overview
-- Standalone OrcaSlicer **plugin**, not the OrcaSlicer source. The whole application is `orca_rebar_tubes.py` (~1600 lines).
+- Standalone OrcaSlicer **plugin**, not the OrcaSlicer source. The whole application is `orca_rebar_tubes_any.py` (~1600 lines).
 - Runs inside OrcaSlicer via the plugin API (`orca.base`, `orca.slicing.SlicingPipelineCapabilityBase`). There is **no CLI** — no argparse, no `main()`, no `__main__` block.
 - Two operating modes:
   1. **Slice-time rewrite** (`RebarTubeSliceCapability`, ~line 1291): injects tube geometry at `posSlice`/`posPrepareInfill` so tubes appear in the preview and run on the Slice button. This is the primary mode.
@@ -39,4 +39,4 @@
 - `icon.png` (256×256) + `icon.svg`: bundled plugin icon (lobed tube cross-section); PNG is what Plugin Hub accepts, referenced by the PEP 723 header.
 - `LICENSE` (MIT), `CHANGELOG.md`, `PUBLISHING.md`: OrcaCloud Plugin Hub publishing assets — `PUBLISHING.md` has the copy-paste listing values (name, description, SemVer version, compatible OrcaSlicer version, icon, plugin file, changelog, tags).
 - PEP 723 header `[tool.orcaslicer.plugin]` carries identifier/name/summary/description/author/version/license/icon/keywords — keep in sync with the Plugin Hub listing; bump version whenever plugin files change.
-- Deployed plugin dir: `/home/probers1/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/orca_rebar_tubes.py` (re-copy after every fix).
+- Deployed plugin dir: `/home/probers1/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes_any.py/orca_rebar_tubes_any.py` (re-copy after every fix).

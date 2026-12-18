@@ -1,4 +1,4 @@
-"""Smoke test for orca_rebar_tubes.py.
+"""Smoke test for orca_rebar_tubes_any.py.
 
 Runs the GCodeRebarProcessor against a synthetic OrcaSlicer-style G-code
 fixture (no real slicer needed). Requires only shapely:

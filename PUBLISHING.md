@@ -11,7 +11,7 @@ OrcaCloud Plugin Hub: https://cloud.orcaslicer.com → **Plugins** → **Create 
 | Version | `1.1.0` (SemVer 2.0.0) |
 | Compatible OrcaSlicer version | `2.5.4` (tested on Linux Flatpak; plugin uses the slicing-pipeline API) |
 | Icon | `icon.png` (repo root, 256×256) |
-| Plugin files | `orca_rebar_tubes.py` (single `.py`, ~80 KB) |
+| Plugin files | `orca_rebar_tubes_any.py` (single `.py`, ~80 KB) |
 | Changelog | see `CHANGELOG.md` (must be ≤ 4000 characters) |
 | Tags | `rebar`, `reinforcement`, `resin`, `infill`, `tubes`, `slicing` (≤ 50 tags, ≤ 32 chars each) |
 | Visibility | Public or Private — your choice |
@@ -20,7 +20,7 @@ OrcaCloud Plugin Hub: https://cloud.orcaslicer.com → **Plugins** → **Create 
 
 1. Sign in at cloud.orcaslicer.com with an Orca Cloud account and accept the Plugin Hub Publisher Agreement.
 2. Open **Plugins → Create Plugin**.
-3. Fill in the fields above; upload `icon.png` as the plugin image and `orca_rebar_tubes.py` as the plugin file.
+3. Fill in the fields above; upload `icon.png` as the plugin image and `orca_rebar_tubes_any.py` as the plugin file.
 4. Publish. Users install it from Plugin Hub in OrcaSlicer's Plugins dialog.
 
 ## Notes

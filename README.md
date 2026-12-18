@@ -29,26 +29,26 @@ Notes:
 **From this repo:**
 
 1. In OrcaSlicer, open **Plugins** (Plugins → Manage Plugins / plugin settings).
-2. Install the plugin by pointing it at `orca_rebar_tubes.py` (or this repo folder).
+2. Install the plugin by pointing it at `orca_rebar_tubes_any.py` (or this repo folder).
 3. Enable the plugin and its **Reinforcement Tubes (Slice-Time)** capability.
 4. Add the plugin to your slicer pipeline: in print settings, set `slicing_pipeline_plugin` to the plugin (pipeline hooks only fire when this setting is non-empty).
 5. Slice a part normally. Tubes appear in the preview and in the exported G-code.
 
 ### Manual install (alternative)
 
-Copy `orca_rebar_tubes.py` into the plugin directory for your OS, then restart OrcaSlicer and enable the plugin as above:
+Copy `orca_rebar_tubes_any.py` into the plugin directory for your OS, then restart OrcaSlicer and enable the plugin as above:
 
 | OS | Plugin directory |
 |---|---|
-| **Linux (Flatpak)** | `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/` |
-| **Linux (native)** | `~/.config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/` |
-| **Windows** | `%APPDATA%\OrcaSlicer\orca_plugins\orca_rebar_tubes.py\` |
-| **macOS** | `~/Library/Application Support/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/` |
+| **Linux (Flatpak)** | `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes_any.py/` |
+| **Linux (native)** | `~/.config/OrcaSlicer/orca_plugins/orca_rebar_tubes_any.py/` |
+| **Windows** | `%APPDATA%\OrcaSlicer\orca_plugins\orca_rebar_tubes_any.py\` |
+| **macOS** | `~/Library/Application Support/OrcaSlicer/orca_plugins/orca_rebar_tubes_any.py/` |
 
 ```bash
 # Linux example
-mkdir -p ~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py
-cp orca_rebar_tubes.py ~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/
+mkdir -p ~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes_any.py
+cp orca_rebar_tubes_any.py ~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes_any.py/
 ```
 
 See `PUBLISHING.md` for publishing this plugin to OrcaCloud Plugin Hub (listing values, required fields, steps).
@@ -160,7 +160,7 @@ It covers circular, lobed, resin, lobe-pocket fill, skin/hole-ring placement, an
 
 ## Repo contents
 
-* `orca_rebar_tubes.py` — the entire plugin (slice-time capability + legacy G-code processor).
+* `orca_rebar_tubes_any.py` — the entire plugin (slice-time capability + legacy G-code processor).
 * `heavy_duty.json`, `high_torque.json`, `cube_2tubes_lobed_resin.json` — example configs.
 * `tests/test_smoke.py` — standalone smoke test (stubbed `orca` host).
 * `images/` — before/after screenshots (see `images/README.md`).
