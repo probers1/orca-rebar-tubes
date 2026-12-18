@@ -1093,13 +1093,14 @@ class RebarPostProcessCapability(orca.slicing.SlicingPipelineCapabilityBase):
     def get_name(self) -> str:
         return "Reinforcement Tubes (G-Code Post-Process)"
 
-    def execute(self, ctx) -> orca.PluginResult:
+    def execute(self, ctx) -> "orca.ExecutionResult":
         if ctx.step != orca.slicing.Step.psGCodePostProcess:
-            return orca.PluginResult.Success("Skipped non-post-process step")
+            return orca.ExecutionResult.skipped("Skipped non-post-process step")
 
         gcode_path = getattr(ctx, "gcode_path", "")
         if not gcode_path or not os.path.isfile(gcode_path):
-            return orca.PluginResult.Error(f"G-code path not found: {gcode_path}")
+            return orca.ExecutionResult.failure(
+                orca.PluginResult.RecoverableError, f"G-code path not found: {gcode_path}")
 
         params = TubeParams()
         raw_cfg = self.get_config()
@@ -1109,14 +1110,16 @@ class RebarPostProcessCapability(orca.slicing.SlicingPipelineCapabilityBase):
                 if isinstance(cfg, dict):
                     _apply_config_to_params(params, cfg)
             except Exception as exc:
-                return orca.PluginResult.Error(f"Invalid JSON config: {exc}")
+                return orca.ExecutionResult.failure(
+                    orca.PluginResult.RecoverableError, f"Invalid JSON config: {exc}")
 
         try:
             processor = GCodeRebarProcessor(gcode_path, gcode_path, params)
             summary = processor.process()
-            return orca.PluginResult.Success(summary)
+            return orca.ExecutionResult.success(summary)
         except Exception as exc:
-            return orca.PluginResult.Error(f"Rebar tube post-processing failed: {exc}")
+            return orca.ExecutionResult.failure(
+                orca.PluginResult.RecoverableError, f"Rebar tube post-processing failed: {exc}")
 
 
 @orca.plugin

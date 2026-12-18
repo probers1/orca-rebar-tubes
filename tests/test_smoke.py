@@ -28,13 +28,28 @@ def _install_orca_stub():
         pass
 
     class PluginResult:
-        @staticmethod
-        def Success(msg):
-            return ("success", msg)
+        Success = "Success"
+        Skipped = "Skipped"
+        RecoverableError = "RecoverableError"
+        FatalError = "FatalError"
+
+    class ExecutionResult:
+        def __init__(self, status, message="", data=""):
+            self.status = status
+            self.message = message
+            self.data = data
 
         @staticmethod
-        def Error(msg):
-            return ("error", msg)
+        def success(message="", data=""):
+            return ExecutionResult(PluginResult.Success, message, data)
+
+        @staticmethod
+        def skipped(message=""):
+            return ExecutionResult(PluginResult.Skipped, message)
+
+        @staticmethod
+        def failure(status, message, data=""):
+            return ExecutionResult(status, message, data)
 
     slicing.Step = Step
     slicing.SlicingPipelineCapabilityBase = SlicingPipelineCapabilityBase
