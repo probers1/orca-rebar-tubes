@@ -1405,7 +1405,10 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                 new_surfaces.append(surf)
                 injected += 1
             if new_surfaces:
-                region.slices.append(new_surfaces)
+                # append() takes (ExPolygons, surface_type) and cannot carry extra_perimeters;
+                # set(list_of_Surfaces) preserves types and per-surface extra_perimeters.
+                existing = list(region.slices.surfaces)
+                region.slices.set(existing + new_surfaces)
             m["layer"].make_slices()
 
         return orca.ExecutionResult.success(
