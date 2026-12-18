@@ -1369,6 +1369,8 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
         # (no wall-exclusion refinement in slice-time mode; kept simple and robust)
         base_r = params_obj.diameter / 2.0
         footprint_r = base_r + line_width
+        hole_r = params_obj.resin_hole_diameter / 2.0 if params_obj.resin_hole_diameter > 0 else 0.0
+        hole_surfaces = (params_obj.resin_hole_surfaces or "top").strip().lower()
         tube_centers = []
         for cx, cy in candidates:
             fp = Point(cx, cy).buffer(footprint_r, resolution=32)
@@ -1385,35 +1387,68 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
         if not tube_centers:
             return orca.ExecutionResult.success("No tube positions fit the part")
 
-        # Inject tube footprint surfaces into each layer's slices
+        # Inject tube footprint surfaces into each layer's slices.
+        # Skin detection: at posSlice the hook runs AFTER slicing, so region.slices
+        # surfaces are already typed (stTop/stBottom/stInternalSolid/...). We use that
+        # to (a) stop the tube wall before the top/bottom skin and (b) ring the resin
+        # hole only where it passes through solid material.
         host = orca.host
         injected = 0
+        rings = 0
+        skin_layers = 0
         for idx, m in enumerate(layers_meta):
-            region = m["layer"].regions()[0] if m["layer"].regions() else None
+            layer = m["layer"]
+            region = layer.regions()[0] if layer.regions() else None
             if region is None:
                 continue
+            slice_surfs = list(region.slices.surfaces)
+            is_skin = any(s.is_top() or s.is_bottom() for s in slice_surfs)
+            is_solid_layer = any(s.is_solid() for s in slice_surfs)
+            if is_skin:
+                skin_layers += 1
+            if idx < 2 or idx >= n_layers - 2:
+                _dbg(f"  layer {idx}: skin={is_skin} solid={is_solid_layer} n_surfaces={len(slice_surfs)}")
+
             new_surfaces = []
             for cx, cy in tube_centers:
-                # Tube footprint: outer wall ring with extra_perimeters for wall count
-                outer_r = base_r + line_width
-                poly = Point(cx, cy).buffer(outer_r, resolution=32)
-                ep = _shapely_to_host_expolygon(poly)
-                if ep is None:
-                    continue
-                surf = host.Surface(host.stPerimeter, ep)
-                # extra_perimeters ADDS to the region's wall_loops; total walls = wall_loops + extra.
-                surf.extra_perimeters = max(0, params_obj.wall_count - wall_loops)
-                new_surfaces.append(surf)
-                injected += 1
+                # Tube wall ring: INNER layers only — stop before the top/bottom skin so
+                # the tube does not reach the outer surfaces.
+                if not is_skin:
+                    outer_r = base_r + line_width
+                    poly = Point(cx, cy).buffer(outer_r, resolution=32)
+                    ep = _shapely_to_host_expolygon(poly)
+                    if ep is None:
+                        continue
+                    surf = host.Surface(host.stPerimeter, ep)
+                    # extra_perimeters ADDS to the region's wall_loops; total = wall_loops + extra.
+                    surf.extra_perimeters = max(0, params_obj.wall_count - wall_loops)
+                    new_surfaces.append(surf)
+                    injected += 1
+
+                # Single perimeter ring around the resin hole, on layers where the hole
+                # passes through solid material (skin + solid-infill transition layers).
+                if hole_r > 0 and hole_surfaces != "none" and is_solid_layer:
+                    outer = Point(cx, cy).buffer(hole_r + line_width, resolution=32)
+                    inner = Point(cx, cy).buffer(hole_r, resolution=32)
+                    annulus = outer.difference(inner)
+                    ep = _shapely_to_host_expolygon(annulus)
+                    if ep is None:
+                        continue
+                    surf = host.Surface(host.stPerimeter, ep)
+                    surf.extra_perimeters = 1
+                    new_surfaces.append(surf)
+                    rings += 1
+
             if new_surfaces:
                 # append() takes (ExPolygons, surface_type) and cannot carry extra_perimeters;
                 # set(list_of_Surfaces) preserves types and per-surface extra_perimeters.
                 existing = list(region.slices.surfaces)
                 region.slices.set(existing + new_surfaces)
-            m["layer"].make_slices()
+            layer.make_slices()
 
         return orca.ExecutionResult.success(
-            f"Injected {injected} tube footprint surface(s) across {n_layers} layer(s)")
+            f"Injected {injected} tube wall surface(s) + {rings} resin-hole ring(s) "
+            f"across {n_layers} layer(s); {skin_layers} skin layer(s) skipped for walls")
 
     # ------------------------------------------------------------------
     # posPrepareInfill: subtract bores and resin holes from fill surfaces

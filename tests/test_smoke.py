@@ -458,6 +458,75 @@ def test_slice_time_pos_prepare_infill():
     print("PASS slice-time posPrepareInfill:", result.message)
 
 
+
+def test_slice_time_skin_and_hole_ring():
+    """Tube wall must skip skin layers; resin hole gets a perimeter ring on solid layers."""
+    import json
+    orca = sys.modules["orca"]
+    host = orca.host
+    SF = 1000000
+
+    lo, hi = int(ORIGIN * SF), int((ORIGIN + SIZE) * SF)
+
+    def box_ep():
+        ep = host.ExPolygon(host.Polygon())
+        for x, y in [(lo, lo), (hi, lo), (hi, hi), (lo, hi)]:
+            ep.contour.append(host.Point(x, y))
+        return ep
+
+    class Region:
+        def __init__(self, surface_type):
+            self.slices = host.SurfaceCollection()
+            self.slices.append([host.Surface(surface_type, box_ep())])
+            self.fill_surfaces = host.SurfaceCollection()
+
+    class Layer:
+        def __init__(self, surface_type):
+            self._region = Region(surface_type)
+
+        def regions(self):
+            return [self._region]
+
+        def make_slices(self):
+            pass
+
+        def lslices(self):
+            return [box_ep()]
+
+    class Obj:
+        def __init__(self, layers):
+            self._layers = layers
+
+        def layers(self):
+            return self._layers
+
+    class Ctx:
+        def __init__(self, step, obj):
+            self.step = step
+            self.object = obj
+
+        def config_value(self, key):
+            return None
+
+    layers = [Layer(host.stBottom), Layer(host.stInternal), Layer(host.stInternal),
+              Layer(host.stInternal), Layer(host.stTop)]
+    obj = Obj(layers)
+    ctx = Ctx(orca.slicing.Step.posSlice, obj)
+
+    cap = rt.RebarTubeSliceCapability()
+    cap.get_config = lambda: json.dumps({
+        "diameter": 6, "grid_spacing": 25, "manual_coords": [],
+        "resin_hole_diameter": 0.8, "resin_hole_surfaces": "both",
+        "resin_hollow_interior": True, "wall_count": 2,
+    })
+    result = cap.execute(ctx)
+    assert result.status == orca.PluginResult.Success, result.status
+    assert "3 tube wall surface(s)" in result.message, result.message
+    assert "2 resin-hole ring(s)" in result.message, result.message
+    assert "2 skin layer(s) skipped" in result.message, result.message
+    print("PASS slice-time skin+hole-ring:", result.message)
+
+
 if __name__ == "__main__":
     test_circular_mode()
     test_lobed_mode()
@@ -467,4 +536,5 @@ if __name__ == "__main__":
     test_absolute_extrusion_rejected()
     test_slice_time_pos_slice()
     test_slice_time_pos_prepare_infill()
+    test_slice_time_skin_and_hole_ring()
     print("All smoke tests passed.")
