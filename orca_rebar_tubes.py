@@ -1122,7 +1122,9 @@ class RebarPostProcessCapability(orca.slicing.SlicingPipelineCapabilityBase):
 @orca.plugin
 class RebarTubesPlugin(orca.base):
     def register_capabilities(self) -> None:
+        home = os.path.expanduser("~")
         orca.request_permissions(
-            filesystem=[os.path.expanduser("~"), "C:\\"],
+            fs_read=[home],
+            fs_readwrite=[home],
         )
         orca.register_capability(RebarPostProcessCapability)
