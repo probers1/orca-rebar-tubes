@@ -1,5 +1,7 @@
 # OrcaSlicer Reinforcement Tube Generator Plugin
 
+> **Disclosure:** This plugin was developed using AI agentic coding. The code, documentation, and this README were produced with AI assistance, unapologetically. Users should be aware that the implementation was not written entirely by hand and should review it before use in production.
+
 An OrcaSlicer **plugin** that generates continuous, unbroken vertical reinforcement tubes **at slice time**. Tubes are injected during slicing (via the `posSlice` / `posPrepareInfill` pipeline steps), so they appear in the **G-code preview** and print on the Slice button — no post-processing step needed.
 
 Two tube architectures:
