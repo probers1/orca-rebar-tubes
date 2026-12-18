@@ -127,6 +127,7 @@ def _install_orca_stub():
     orca.base = base
     orca.slicing = slicing
     orca.PluginResult = PluginResult
+    orca.ExecutionResult = ExecutionResult
     orca.plugin = lambda cls: cls
     orca.request_permissions = lambda **kw: None
     orca.register_capability = lambda cap: None

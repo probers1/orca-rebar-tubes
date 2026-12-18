@@ -1223,21 +1223,25 @@ def _apply_config_to_params(params: TubeParams, cfg: dict) -> None:
             setattr(params, k, v)
 
 
-def _scale_factor() -> float:
-    """Live SCALING_FACTOR: unscale(1) gives mm-per-unit."""
-    return orca.slicing.unscale(1)
+def _mm_to_scaled(mm: float) -> float:
+    """mm -> scaled int coords. unscale(1) is mm-per-unit, so divide by it."""
+    return mm / orca.slicing.unscale(1)
+
+
+def _scaled_to_mm(scaled: float) -> float:
+    """scaled int coords -> mm."""
+    return scaled * orca.slicing.unscale(1)
 
 
 def _shapely_to_host_expolygon(poly: Polygon):
     """Convert a shapely Polygon (mm) to an orca.host.ExPolygon (scaled int coords)."""
     host = orca.host
-    sf = _scale_factor()
     coords = list(poly.exterior.coords)
     if len(coords) < 3:
         return None
     contour = host.Polygon()
     for x, y in coords:
-        contour.append(host.Point(int(round(x * sf)), int(round(y * sf))))
+        contour.append(host.Point(int(round(_mm_to_scaled(x))), int(round(_mm_to_scaled(y)))))
     holes = []
     for ring in poly.interiors:
         hpts = list(ring.coords)
@@ -1245,15 +1249,14 @@ def _shapely_to_host_expolygon(poly: Polygon):
             continue
         hp = host.Polygon()
         for x, y in hpts:
-            hp.append(host.Point(int(round(x * sf)), int(round(y * sf))))
+            hp.append(host.Point(int(round(_mm_to_scaled(x))), int(round(_mm_to_scaled(y)))))
         holes.append(hp)
     return host.ExPolygon(contour, holes if holes else None)
 
 
 def _host_expolygon_to_shapely(expoly) -> Polygon:
     """Convert an orca.host.ExPolygon (scaled int coords) to a shapely Polygon (mm)."""
-    sf = _scale_factor()
-    pts = [(p.x / sf, p.y / sf) for p in expoly.contour.points]
+    pts = [(_scaled_to_mm(p.x), _scaled_to_mm(p.y)) for p in expoly.contour.points]
     if len(pts) < 3:
         return Polygon()
     return Polygon(pts)
@@ -1372,7 +1375,6 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
             region = m["layer"].regions()[0] if m["layer"].regions() else None
             if region is None:
                 continue
-            existing = [_host_expolygon_to_shapely(ep) for ep in region.slices.surfaces]
             new_surfaces = []
             for cx, cy in tube_centers:
                 # Tube footprint: outer wall ring with extra_perimeters for wall count
@@ -1462,12 +1464,11 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
         if params.manual_coords:
             return params.manual_coords
         # Derive from the layer's own slices bounding box
-        sf = _scale_factor()
         xs, ys = [], []
         for ep in layer.lslices:
             for p in ep.contour.points:
-                xs.append(p.x / sf)
-                ys.append(p.y / sf)
+                xs.append(_scaled_to_mm(p.x))
+                ys.append(_scaled_to_mm(p.y))
         if not xs:
             return []
         minx, maxx, miny, maxy = min(xs), max(xs), min(ys), max(ys)
