@@ -381,13 +381,15 @@ def _make_slice_ctx(step):
         def __init__(self, expolys):
             self._expolys = expolys
             self._region = Region(expolys)
-            self.lslices = expolys
 
         def regions(self):
             return [self._region]
 
         def make_slices(self):
             pass
+
+        def lslices(self):
+            return self._expolys
 
     class Obj:
         def __init__(self, layers):
