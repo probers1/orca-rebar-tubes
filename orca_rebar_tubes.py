@@ -1245,6 +1245,20 @@ def _scaled_to_mm(scaled: float) -> float:
     return scaled * orca.slicing.unscale(1)
 
 
+
+def _lobed_polygon(cx: float, cy: float, base_r: float, radial_offset: float,
+                  amp: float, lobes: int, inset: float = 0.0) -> Polygon:
+    """Lobed anti-rotation footprint: base circle + radial lobes (cosine modulation)."""
+    segments = max(96, lobes * 20)
+    pts = []
+    for i in range(segments):
+        theta = (2.0 * math.pi * i) / segments
+        lobe_lift = amp * (1.0 + math.cos(lobes * theta))
+        r = max(0.2, base_r + radial_offset - inset + lobe_lift)
+        pts.append((cx + r * math.cos(theta), cy + r * math.sin(theta)))
+    return Polygon(pts)
+
+
 def _shapely_to_host_expolygon(poly: Polygon):
     """Convert a shapely Polygon (mm) to an orca.host.ExPolygon (scaled int coords)."""
     host = orca.host
@@ -1368,7 +1382,11 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
         # Simple scheduling: tube exists on every layer whose slice contains the footprint
         # (no wall-exclusion refinement in slice-time mode; kept simple and robust)
         base_r = params_obj.diameter / 2.0
-        footprint_r = base_r + line_width
+        lobes_on = bool(params_obj.use_lobes) and params_obj.interlock_lobes >= 3 and params_obj.lobe_amplitude > 0.0
+        lobe_amp = params_obj.lobe_amplitude if lobes_on else 0.0
+        lobe_n = params_obj.interlock_lobes if lobes_on else 0
+        # Lobed footprint is larger: base + lobe amplitude + line width
+        footprint_r = base_r + lobe_amp + line_width
         hole_r = params_obj.resin_hole_diameter / 2.0 if params_obj.resin_hole_diameter > 0 else 0.0
         hole_surfaces = (params_obj.resin_hole_surfaces or "top").strip().lower()
         tube_centers = []
@@ -1381,6 +1399,8 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                     valid += 1
             if valid >= 2:
                 tube_centers.append((cx, cy))
+        if lobes_on:
+            _dbg(f"_at_pos_slice: lobes ON n={lobe_n} amp={lobe_amp} footprint_r={footprint_r:.2f}")
 
         _dbg(f"_at_pos_slice: candidates={len(candidates)} tube_centers={len(tube_centers)} {tube_centers}")
 
@@ -1408,16 +1428,40 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
             for cx, cy in tube_centers:
                 # Tube wall ring: INNER layers only — stop before the top/bottom skin.
                 if not is_skin:
-                    outer_r = base_r + line_width
-                    poly = Point(cx, cy).buffer(outer_r, resolution=32)
-                    ep = _shapely_to_host_expolygon(poly)
-                    if ep is None:
-                        continue
-                    surf = host.Surface(host.stPerimeter, ep)
-                    # extra_perimeters ADDS to the region's wall_loops; total = wall_loops + extra.
-                    surf.extra_perimeters = max(0, params_obj.wall_count - wall_loops)
-                    new_surfaces.append(surf)
-                    injected += 1
+                    if lobes_on:
+                        # Lobed outer wall: the lobes ARE the perimeter (anti-rotation teeth).
+                        poly = _lobed_polygon(cx, cy, base_r, 0.0, lobe_amp, lobe_n)
+                        ep = _shapely_to_host_expolygon(poly)
+                        if ep is None:
+                            continue
+                        surf = host.Surface(host.stPerimeter, ep)
+                        # extra_perimeters ADDS to wall_loops; lobed perimeter uses lobe_walls.
+                        surf.extra_perimeters = max(0, max(2, params_obj.lobe_walls) - wall_loops)
+                        new_surfaces.append(surf)
+                        injected += 1
+                        # Optional inner circular tube walls create the lobe void.
+                        # lobe_tube_walls=False => lobes are the ONLY outer wall, so the
+                        # interior is open for resin to fill all the way.
+                        if params_obj.lobe_tube_walls:
+                            inner_r = base_r + line_width
+                            inner_poly = Point(cx, cy).buffer(inner_r, resolution=32)
+                            inner_ep = _shapely_to_host_expolygon(inner_poly)
+                            if inner_ep is not None:
+                                isurf = host.Surface(host.stPerimeter, inner_ep)
+                                isurf.extra_perimeters = max(0, params_obj.wall_count - wall_loops)
+                                new_surfaces.append(isurf)
+                                injected += 1
+                    else:
+                        outer_r = base_r + line_width
+                        poly = Point(cx, cy).buffer(outer_r, resolution=32)
+                        ep = _shapely_to_host_expolygon(poly)
+                        if ep is None:
+                            continue
+                        surf = host.Surface(host.stPerimeter, ep)
+                        # extra_perimeters ADDS to the region's wall_loops; total = wall_loops + extra.
+                        surf.extra_perimeters = max(0, params_obj.wall_count - wall_loops)
+                        new_surfaces.append(surf)
+                        injected += 1
 
                 # Single perimeter ring around the resin hole on every layer where the
                 # tube exists (the hole is a continuous channel through all layers).
@@ -1456,7 +1500,15 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
         host = orca.host
         line_width = self._config_float(ctx, "extrusion_width", 0.45)
         base_r = params.diameter / 2.0
-        bore_r = max(0.5, base_r - params.wall_count * line_width)
+        lobes_on = bool(params.use_lobes) and params.interlock_lobes >= 3 and params.lobe_amplitude > 0.0
+        lobe_amp = params.lobe_amplitude if lobes_on else 0.0
+        lobe_n = params.interlock_lobes if lobes_on else 0
+        # Bore: circular interior minus walls. In lobed mode with lobe_tube_walls=False,
+        # the bore is the lobed interior so resin fills the whole lobed volume.
+        if lobes_on and not params.lobe_tube_walls:
+            bore_r = max(0.5, base_r + lobe_amp - max(2, params.lobe_walls) * line_width)
+        else:
+            bore_r = max(0.5, base_r - params.wall_count * line_width)
         hole_r = params.resin_hole_diameter / 2.0 if params.resin_hole_diameter > 0 else 0.0
         surfaces = (params.resin_hole_surfaces or "top").strip().lower()
 
@@ -1483,7 +1535,12 @@ class RebarTubeSliceCapability(orca.slicing.SlicingPipelineCapabilityBase):
                     # is capped, not open at full width.
                     if params.resin_hollow_interior and surf.surface_type == host.stInternal:
                         for cx, cy in self._tube_centers_for_layer(params, layer, idx):
-                            bore = Point(cx, cy).buffer(bore_r, resolution=32)
+                            if lobes_on and not params.lobe_tube_walls:
+                                # Lobed bore: subtract the lobed interior shape
+                                bore = _lobed_polygon(cx, cy, base_r, 0.0, lobe_amp, lobe_n,
+                                                     inset=max(2, params.lobe_walls) * line_width)
+                            else:
+                                bore = Point(cx, cy).buffer(bore_r, resolution=32)
                             sp = sp.difference(bore)
                             clipped += 1
 
