@@ -1,32 +1,39 @@
 # AGENTS.md
 
 ## Overview
-- Standalone OrcaSlicer **plugin**, not the OrcaSlicer source. The whole application is `orca_rebar_tubes.py` (~1100 lines).
-- Runs inside OrcaSlicer at the `psGCodePostProcess` step via the plugin API (`orca.base`, `orca.slicing.SlicingPipelineCapabilityBase`). There is **no CLI** — no argparse, no `main()`, no `__main__` block. The old CLI usage in README.md is stale.
+- Standalone OrcaSlicer **plugin**, not the OrcaSlicer source. The whole application is `orca_rebar_tubes.py` (~1600 lines).
+- Runs inside OrcaSlicer via the plugin API (`orca.base`, `orca.slicing.SlicingPipelineCapabilityBase`). There is **no CLI** — no argparse, no `main()`, no `__main__` block.
+- Two operating modes:
+  1. **Slice-time rewrite** (`RebarTubeSliceCapability`, ~line 1291): injects tube geometry at `posSlice`/`posPrepareInfill` so tubes appear in the preview and run on the Slice button. This is the primary mode.
+  2. **Legacy G-code post-process** (`GCodeRebarProcessor`, ~line 95): rewrites exported G-code at `psGCodePostProcess`. Kept for reference but superseded by slice-time mode.
 - Requires Python 3.12+ (PEP 723 metadata: `requires-python = ">=3.12"`) and `shapely` (declared in the `# /// script` header). The `orca` module is provided by the OrcaSlicer plugin host, not pip.
-- No package manifest, test suite, build, lint, or CI.
+- No package manifest, build, lint, or CI. Smoke tests exist in `tests/test_smoke.py`.
 
 ## Commands
-- Install as an OrcaSlicer plugin (OrcaSlicer -> Plugin/Settings, point at this repo or the single .py file), then slice normally; the plugin post-processes the exported G-code **in place** at `ctx.gcode_path`.
+- Install as an OrcaSlicer plugin (OrcaSlicer -> Plugin/Settings, point at this repo or the single .py file), then slice normally. The slice-time capability injects tube geometry during slicing; tubes appear in the preview and print on the Slice button.
 - Plugin config is JSON entered in the plugin's config field, applied through `_apply_config_to_params()` (same precedence/clamping rules as presets: unknown keys ignored, legacy aliases `core_flow`/`plug_flow`/`z_hop` remapped, `lobe_walls` clamped to >= 2).
-- No automated tests. Verify a change by slicing a sample in OrcaSlicer and checking the plugin's success summary ("clipped N infill segment(s); N interior fill event(s)"), then inspect the G-code or OrcaSlicer preview.
+- Smoke tests: `/tmp/opencode/rebar-test-venv/bin/python tests/test_smoke.py` (stubbed `orca` host, synthetic layers). Covers circular, lobed, resin, M82-rejection, and slice-time injection paths.
+- Debug log: `rebar_debug.log` in the plugin dir (bbox, candidates, tube centers, per-layer skin flags).
 
-## G-code input assumptions
+## G-code input assumptions (legacy post-process mode)
 - Input must use relative extrusion (`M83`); the processor exits with an error on `M82`. In OrcaSlicer, enable "Use relative E distances" and re-slice.
-- Slicer settings are scraped from G-code comments (nozzle/filament diameter, `sparse_infill_line_width`, flow ratio, speeds, retraction, `z_hop`, max volumetric speed). Layer handling depends on OrcaSlicer markers `;LAYER_CHANGE`, `;TYPE:`, `;Z:`, `;HEIGHT:`, and footer markers `; EXECUTABLE_BLOCK_END` / `; filament used`. Format changes in OrcaSlicer can break parsing.
-- Extrusion is computed from a capsule cross-section using parsed line width, layer height, and flow; over-extruded fills are feedrate-capped by `filament_max_volumetric_speed`.
+- Slicer settings are scraped from G-code comments (nozzle/filament diameter, `sparse_infill_line_width`, flow ratio, speeds, retraction, `z_hop`, max volumetric speed). Layer handling depends on OrcaSlicer markers `;LAYER_CHANGE`, `;TYPE:`, `;Z:`, `;HEIGHT:`, and footer markers `; EXECUTABLE_BLOCK_END` / `; filament used`.
 - Tube G-code is injected before the layer's `Sparse infill`/`Top surface`/`Bottom surface` section. Overlapping sparse-infill moves are clipped with a Shapely `STRtree`.
+- This mode is superseded by slice-time mode but kept for reference.
 
-## Behavior and parameters
-- `GCodeRebarProcessor.process()` runs: parse config/layers -> build per-layer safe infill zones (morphological closing, then wall exclusion) -> schedule uninterrupted tube runs (contiguous layers, minimum 2) -> rewrite layers with tube moves.
-- Lobed mode requires `use_lobes` AND `interlock_lobes >= 3` AND `lobe_amplitude > 0`; `lobe_walls` is clamped to at least 2. Otherwise circular mode is used.
-- Placement is an auto-generated centered grid over the sparse-infill bounding box; a tube is kept only where its full footprint fits every layer's safe zone. On small parts, large `grid_spacing` or `wall_clearance` can produce zero/few tubes; `manual_coords` bypasses the grid.
-- Tube comment markers in output: `;TYPE:Reinforcement tube wall`, `... (interlock flange)`, `... inner circular walls`, `... (N-lobe xM walls)`, `... core fill`, `... molten center plug`, `... lobe-void fill (lobes ...)`.
-- Resin injection mode: `resin_hole_diameter > 0` enables it. With `resin_hollow_interior: true` (default) the bore is fully hollow (no core fill/plug) so resin fills the tube solid; with `false`, core fill prints on lower layers but each tube's top layer stays open as the injection port. Applies to both circular and lobed modes.
-- Resin surface holes: `resin_hole_surfaces` (`"top"`/`"bottom"`/`"both"`/`"none"`, default `"top"`) punches a hole through the model's actual surface layers over each tube, plus a vertical channel through solid layers when the tube is embedded below the surface. Hole clip is buffered by half the extrusion width so the opening equals `resin_hole_diameter`; a single-wall perimeter ring (`;TYPE:Reinforcement tube hole perimeter`) seals each hole rim.
+## Behavior and parameters (slice-time mode)
+- `RebarTubeSliceCapability` runs at `posSlice` (inject tube footprint surfaces into `region.slices`) and `posPrepareInfill` (subtract bores/resin holes from fill surfaces).
+- At `posSlice` the surfaces are UNTYPED (`is_top()`/`is_bottom()`/`is_solid()` all False), so skin layers are detected by index: layer 0 = bottom skin, layer n-1 = top skin. Tube walls are injected only on inner layers (idx 1…n-2).
+- Lobed mode requires `use_lobes` AND `interlock_lobes >= 3` AND `lobe_amplitude > 0`; `lobe_walls` is clamped to at least 2. The lobed footprint is larger: `base_r + lobe_amp + line_width`.
+- When `lobe_tube_walls=False`, the lobes ARE the outer wall (no inner circular tube walls), so the interior is fully open for resin to fill. When `True`, inner circular tube walls are also injected (creating the lobe void).
+- Resin-hole ring: injected ONLY on skin layers (top/bottom), not through the tube interior. The hole itself is punched through all solid surfaces in `posPrepareInfill`, so the channel stays continuous without interior rings.
+- Bore subtraction: only on `stInternal` sparse infill (skins stay solid except the small resin hole). In lobed mode with `lobe_tube_walls=False`, the bore is the lobed interior shape (inset by `lobe_walls * line_width`).
+- Placement is an auto-generated centered grid over the infill bounding box; a tube is kept only where its footprint fits at least 2 layers. `manual_coords` bypasses the grid.
+- `extra_perimeters` is additive to region `wall_loops`; set `extra_perimeters = max(0, wall_count - wall_loops)` for circular tubes, `max(0, max(2, lobe_walls) - wall_loops)` for lobed.
 
 ## Repo contents
 - `heavy_duty.json`: circular, 8 mm preset. `high_torque.json`: lobed, 4 mm preset (4 lobes, spacing 8.8, clearance 0.42). `cube_2tubes_lobed_resin.json`: two lobed tubes via `manual_coords` with a 0.4 mm top resin hole.
 - `README.md` documents plugin usage, config, and resin injection mode; treat `TubeParams` and `_apply_config_to_params()` in the source as the authoritative parameter reference.
-- `tests/test_smoke.py`: standalone smoke test (stubbed `orca` host, synthetic G-code fixture) covering circular, lobed, resin, and M82-rejection paths. Run with a venv containing shapely.
+- `tests/test_smoke.py`: standalone smoke test (stubbed `orca` host, synthetic layers) covering circular, lobed, resin, M82-rejection, and slice-time injection paths. Run with a venv containing shapely.
 - `.gitignore` excludes `*.gcode` and `*.log`; sample G-code files are not tracked.
+- Deployed plugin dir: `/home/probers1/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/orca_rebar_tubes.py` (re-copy after every fix).
