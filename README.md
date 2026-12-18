@@ -82,7 +82,7 @@ Additionally, `resin_hole_surfaces` controls which part surfaces get a hole punc
 * `"both"`: holes in both surfaces.
 * `"none"`: no surface holes (bore stays sealed by the part's own surfaces).
 
-The hole diameter equals `resin_hole_diameter`. Surface infill lines crossing the hole are split around it, so the hole is a clean circular opening.
+The hole diameter equals `resin_hole_diameter`. Surface infill lines crossing the hole are split around it, so the hole is a clean circular opening, and a single-wall perimeter ring is printed around each hole to seal the rim.
 
 Because tubes are often embedded inside the part (they stop below the solid surface layers), the plugin also punches a vertical resin channel through the solid/surface layers between the tube ends and the model's actual top/bottom surface layers, so the bore connects to the surface hole.
 
