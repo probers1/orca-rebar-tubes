@@ -18,6 +18,8 @@ def _install_orca_stub():
     slicing = types.ModuleType("orca.slicing")
 
     class Step:
+        posSlice = "posSlice"
+        posPrepareInfill = "posPrepareInfill"
         psGCodePostProcess = "psGCodePostProcess"
 
     class SlicingPipelineCapabilityBase:
@@ -26,6 +28,75 @@ def _install_orca_stub():
 
     class base:
         pass
+
+    SF = 1000000
+
+    class Point:
+        def __init__(self, x=0, y=0):
+            self.x = int(x)
+            self.y = int(y)
+
+    class Polygon:
+        def __init__(self):
+            self._pts = []
+
+        def append(self, pt):
+            self._pts.append(pt)
+
+        @property
+        def points(self):
+            return list(self._pts)
+
+        @property
+        def size(self):
+            return len(self._pts)
+
+    class ExPolygon:
+        def __init__(self, contour, holes=None):
+            self.contour = contour
+            self.holes = holes or []
+
+    class Surface:
+        def __init__(self, surface_type, expolygon=None):
+            self.surface_type = surface_type
+            self.expolygon = expolygon
+            self.extra_perimeters = 0
+
+    class SurfaceCollection:
+        def __init__(self):
+            self._surfaces = []
+
+        @property
+        def surfaces(self):
+            return list(self._surfaces)
+
+        @property
+        def empty(self):
+            return not self._surfaces
+
+        def append(self, surfaces):
+            self._surfaces.extend(surfaces)
+
+        def set(self, surfaces):
+            self._surfaces = list(surfaces)
+
+    host = types.ModuleType("orca.host")
+    host.Point = Point
+    host.Polygon = Polygon
+    host.ExPolygon = ExPolygon
+    host.Surface = Surface
+    host.SurfaceCollection = SurfaceCollection
+    host.stPerimeter = "stPerimeter"
+    host.stInternal = "stInternal"
+    host.stInternalSolid = "stInternalSolid"
+    host.stTop = "stTop"
+    host.stBottom = "stBottom"
+    orca.host = host
+
+    def unscale(coord):
+        return coord / SF
+
+    slicing.unscale = unscale
 
     class PluginResult:
         Success = "Success"
@@ -294,6 +365,88 @@ def test_absolute_extrusion_rejected():
         raise AssertionError("expected ValueError for M82 input")
 
 
+def _make_slice_ctx(step):
+    orca = sys.modules["orca"]
+    host = orca.host
+    SF = 1000000
+
+    class Region:
+        def __init__(self, expolys):
+            self.slices = host.SurfaceCollection()
+            self.slices.append([host.Surface(host.stInternal, ep) for ep in expolys])
+            self.fill_surfaces = host.SurfaceCollection()
+
+    class Layer:
+        def __init__(self, expolys):
+            self._expolys = expolys
+            self._region = Region(expolys)
+            self.lslices = expolys
+
+        def regions(self):
+            return [self._region]
+
+        def make_slices(self):
+            pass
+
+    class Obj:
+        def __init__(self, layers):
+            self._layers = layers
+
+        def layers(self):
+            return self._layers
+
+    class Ctx:
+        def __init__(self, step, obj):
+            self.step = step
+            self.object = obj
+
+        def config_value(self, key):
+            return None
+
+    lo, hi = int(ORIGIN * SF), int((ORIGIN + SIZE) * SF)
+    box = host.ExPolygon(host.Polygon())
+    for x, y in [(lo, lo), (hi, lo), (hi, hi), (lo, hi)]:
+        box.contour.append(host.Point(x, y))
+
+    layers = [Layer([box]) for _ in range(5)]
+    obj = Obj(layers)
+    return Ctx(step, obj)
+
+
+def test_slice_time_pos_slice():
+    orca = sys.modules["orca"]
+    cap = rt.RebarTubeSliceCapability()
+    ctx = _make_slice_ctx(orca.slicing.Step.posSlice)
+    result = cap.execute(ctx)
+    assert result.status == orca.PluginResult.Success, result.status
+    assert "Injected" in result.message, result.message
+    print("PASS slice-time posSlice:", result.message)
+
+
+def test_slice_time_pos_prepare_infill():
+    orca = sys.modules["orca"]
+    host = orca.host
+    SF = 1000000
+
+    lo, hi = int(ORIGIN * SF), int((ORIGIN + SIZE) * SF)
+    fill_ep = host.ExPolygon(host.Polygon())
+    for x, y in [(lo, lo), (hi, lo), (hi, hi), (lo, hi)]:
+        fill_ep.contour.append(host.Point(x, y))
+
+    fs = host.SurfaceCollection()
+    fs.append([host.Surface(host.stInternal, fill_ep)])
+
+    ctx = _make_slice_ctx(orca.slicing.Step.posPrepareInfill)
+    for layer in ctx.object.layers():
+        layer.regions()[0].fill_surfaces = fs
+
+    cap = rt.RebarTubeSliceCapability()
+    result = cap.execute(ctx)
+    assert result.status == orca.PluginResult.Success, result.status
+    assert "Clipped" in result.message, result.message
+    print("PASS slice-time posPrepareInfill:", result.message)
+
+
 if __name__ == "__main__":
     test_circular_mode()
     test_lobed_mode()
@@ -301,4 +454,6 @@ if __name__ == "__main__":
     test_resin_embedded_tube()
     test_resin_surface_holes()
     test_absolute_extrusion_rejected()
+    test_slice_time_pos_slice()
+    test_slice_time_pos_prepare_infill()
     print("All smoke tests passed.")

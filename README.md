@@ -1,8 +1,8 @@
 # OrcaSlicer Reinforcement Tube Generator Plugin
 
-An OrcaSlicer **plugin** that post-processes exported G-code to generate continuous, unbroken vertical reinforcement tubes across sparse infill, clips infill paths around each tube footprint (Shapely `STRtree`), and optionally punches resin-injection holes through the part's surfaces.
+An OrcaSlicer **plugin** that generates continuous, unbroken vertical reinforcement tubes across sparse infill **at slice time**, clips infill paths around each tube footprint, and optionally punches resin-injection holes through the part's surfaces.
 
-Runs at the `psGCodePostProcess` step and modifies the sliced G-code **in place**.
+Runs during slicing via the `posSlice` / `posPrepareInfill` pipeline steps, so tubes are generated **before** G-code export and appear in the **G-code preview**. No post-processing step is needed.
 
 ## Requirements
 
@@ -14,11 +14,9 @@ Runs at the `psGCodePostProcess` step and modifies the sliced G-code **in place*
 ## Installation
 
 1. In OrcaSlicer, open **Plugins** and install/point to `orca_rebar_tubes.py` (or this repo folder).
-2. Enable the plugin and grant filesystem permissions when prompted (the plugin requests read/write access to your home directory).
-3. Add the plugin to your slicer pipeline (print setting `slicing_pipeline_plugin`) or let the post-process capability run automatically.
-4. Slice a part normally. The plugin rewrites the exported G-code in place.
-
-> **Note:** processing is in place - the sliced file is overwritten. Keep backups if needed.
+2. Enable the plugin.
+3. Add the plugin to your slicer pipeline (print setting `slicing_pipeline_plugin`).
+4. Slice a part normally. The plugin injects tube geometry during slicing; tubes appear in the preview and in the exported G-code.
 
 ## Configuration
 
