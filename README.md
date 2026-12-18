@@ -34,16 +34,22 @@ Notes:
 4. Add the plugin to your slicer pipeline: in print settings, set `slicing_pipeline_plugin` to the plugin (pipeline hooks only fire when this setting is non-empty).
 5. Slice a part normally. Tubes appear in the preview and in the exported G-code.
 
-### Flatpak manual install (alternative)
+### Manual install (alternative)
 
-Copy `orca_rebar_tubes.py` into the Flatpak plugin directory:
+Copy `orca_rebar_tubes.py` into the plugin directory for your OS, then restart OrcaSlicer and enable the plugin as above:
+
+| OS | Plugin directory |
+|---|---|
+| **Linux (Flatpak)** | `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/` |
+| **Linux (native)** | `~/.config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/` |
+| **Windows** | `%APPDATA%\OrcaSlicer\orca_plugins\orca_rebar_tubes.py\` |
+| **macOS** | `~/Library/Application Support/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/` |
 
 ```bash
+# Linux example
 mkdir -p ~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py
 cp orca_rebar_tubes.py ~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/orca_rebar_tubes.py/
 ```
-
-Then restart OrcaSlicer and enable the plugin as above.
 
 See `PUBLISHING.md` for publishing this plugin to OrcaCloud Plugin Hub (listing values, required fields, steps).
 
