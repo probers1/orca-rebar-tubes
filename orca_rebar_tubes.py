@@ -884,36 +884,32 @@ class GCodeRebarProcessor:
 
         return gcode, (cur_x, cur_y), core_filled
 
-    def _punch_surface_holes(
+    def _punch_resin_holes(
         self,
         layer_lines: List[str],
         layer_idx: int,
         layer_z: float,
         layer_height: float,
-        active_tubes: List[Tuple[float, float]],
-        tube_top: Optional[Dict[Tuple[float, float], int]],
-        tube_bottom: Optional[Dict[Tuple[float, float], int]],
+        hole_centers: List[Tuple[float, float]],
     ) -> Tuple[List[str], int]:
-        """Clip a circular hole through Top/Bottom surface lines over each tube bore.
+        """Clip circular resin holes through surface/solid-infill lines over tube bores.
 
+        hole_centers is the list of tube centers that need a hole on this layer.
         Returns (new_lines, holes_punched).
         """
-        surfaces = (self.params.resin_hole_surfaces or "top").strip().lower()
-        if surfaces not in ("top", "bottom", "both", "none"):
-            surfaces = "top"
-        if surfaces == "none" or self.params.resin_hole_diameter <= 0.0 or not active_tubes:
+        if not hole_centers or self.params.resin_hole_diameter <= 0.0:
             return layer_lines, 0
 
         hole_r = self.params.resin_hole_diameter / 2.0
-        holes = []
-        for center in active_tubes:
-            if surfaces in ("top", "both") and (tube_top is None or tube_top.get(center) == layer_idx):
-                holes.append(Point(center).buffer(hole_r, resolution=24))
-            if surfaces in ("bottom", "both") and (tube_bottom is None or tube_bottom.get(center) == layer_idx):
-                holes.append(Point(center).buffer(hole_r, resolution=24))
-        if not holes:
-            return layer_lines, 0
-        hole_poly = unary_union(holes)
+        # Buffer by half the extrusion width so the hole reliably intersects the
+        # surface fill lines (extruded lines have width, not zero thickness).
+        clip_r = hole_r + (self.config.line_width / 2.0)
+        hole_polys = [Point(c).buffer(clip_r, resolution=24) for c in hole_centers]
+        clip_tree = STRtree(hole_polys)
+        clip_types = (
+            "Top surface", "Bottom surface",
+            "Internal solid infill", "Bridge infill", "Sparse infill",
+        )
 
         out_lines: List[str] = []
         feature_type = ""
@@ -930,7 +926,7 @@ class GCodeRebarProcessor:
                 feature_type = line.split(":", 1)[1].strip()
                 out_lines.append(line)
                 continue
-            if feature_type in ("Top surface", "Bottom surface") and line.startswith(("G0 ", "G1 ")):
+            if feature_type in clip_types and line.startswith(("G0 ", "G1 ")):
                 c = self.parse_gcode_coords(line)
                 nx = c.get("X", cur_x)
                 ny = c.get("Y", cur_y)
@@ -938,25 +934,29 @@ class GCodeRebarProcessor:
                 e_val = c.get("E", 0.0)
                 if e_val > 0 and (nx != cur_x or ny != cur_y):
                     seg = LineString([(cur_x, cur_y), (nx, ny)])
-                    clipped = seg.difference(hole_poly)
-                    if not clipped.is_empty:
-                        subs = [clipped] if isinstance(clipped, LineString) else [
-                            g for g in clipped.geoms if not g.is_empty
-                        ]
-                        if len(subs) != 1 or subs[0].length < seg.length - 1e-6:
-                            punched += 1
-                        px, py = cur_x, cur_y
-                        for sub in subs:
-                            coords = list(sub.coords)
-                            sx, sy = coords[0]
-                            ex, ey = coords[-1]
-                            if math.hypot(sx - px, sy - py) > 0.05:
-                                out_lines.extend(self._travel_with_retract(px, py, sx, sy, cur_z))
-                            new_e = self.calc_extrusion(sub.length, layer_height, self.config.line_width)
-                            out_lines.append(f"G1 X{ex:.3f} Y{ey:.3f} E{new_e:.5f} F{surface_f:.1f}\n")
-                            px, py = ex, ey
-                    cur_x, cur_y, cur_z = nx, ny, nz
-                    continue
+                    hit = clip_tree.query(seg, predicate="intersects")
+                    if len(hit) > 0:
+                        local = (hole_polys[int(hit[0])] if len(hit) == 1
+                                 else unary_union([hole_polys[int(i)] for i in hit]))
+                        clipped = seg.difference(local)
+                        if not clipped.is_empty:
+                            subs = [clipped] if isinstance(clipped, LineString) else [
+                                g for g in clipped.geoms if not g.is_empty
+                            ]
+                            if len(subs) != 1 or subs[0].length < seg.length - 1e-6:
+                                punched += 1
+                            px, py = cur_x, cur_y
+                            for sub in subs:
+                                coords = list(sub.coords)
+                                sx, sy = coords[0]
+                                ex, ey = coords[-1]
+                                if math.hypot(sx - px, sy - py) > 0.05:
+                                    out_lines.extend(self._travel_with_retract(px, py, sx, sy, cur_z))
+                                new_e = self.calc_extrusion(sub.length, layer_height, self.config.line_width)
+                                out_lines.append(f"G1 X{ex:.3f} Y{ey:.3f} E{new_e:.5f} F{surface_f:.1f}\n")
+                                px, py = ex, ey
+                        cur_x, cur_y, cur_z = nx, ny, nz
+                        continue
             if line.startswith(("G0 ", "G1 ")):
                 c = self.parse_gcode_coords(line)
                 cur_x, cur_y, cur_z = c.get("X", cur_x), c.get("Y", cur_y), c.get("Z", cur_z)
@@ -1106,7 +1106,32 @@ class GCodeRebarProcessor:
         candidates = self.compute_candidate_tube_centers(layers_meta)
         per_layer_tubes, tube_summaries = self.resolve_unbroken_tube_schedules(layers_meta, candidates)
         tube_top = {center: r_end for (center, _r_start, r_end) in tube_summaries}
-        tube_bottom = {center: r_start for (center, r_start, _r_end) in tube_summaries}
+
+        # Resin holes: find the model's actual surface layers and punch holes over
+        # each tube bore, plus a vertical channel through solid layers between the
+        # tube ends and the surface (tubes are often embedded inside the part).
+        surfaces = (self.params.resin_hole_surfaces or "top").strip().lower()
+        top_layer_idx = None
+        bottom_layer_idx = None
+        for idx, meta in enumerate(layers_meta):
+            if any(l.startswith(";TYPE:Top surface") for l in meta["lines"]):
+                top_layer_idx = idx
+            if any(l.startswith(";TYPE:Bottom surface") for l in meta["lines"]):
+                bottom_layer_idx = idx
+
+        hole_centers_by_layer: Dict[int, List[Tuple[float, float]]] = {}
+        if surfaces in ("top", "both", "bottom") and self.params.resin_hole_diameter > 0.0:
+            for (center, r_start, r_end) in tube_summaries:
+                # Top: channel from just above the tube up to the top surface layer.
+                if surfaces in ("top", "both") and top_layer_idx is not None:
+                    for g in range(r_end + 1, top_layer_idx):
+                        hole_centers_by_layer.setdefault(g, []).append(center)
+                    hole_centers_by_layer.setdefault(top_layer_idx, []).append(center)
+                # Bottom: channel from the bottom surface layer down to just below the tube.
+                if surfaces in ("bottom", "both") and bottom_layer_idx is not None:
+                    for g in range(bottom_layer_idx + 1, r_start):
+                        hole_centers_by_layer.setdefault(g, []).append(center)
+                    hole_centers_by_layer.setdefault(bottom_layer_idx, []).append(center)
 
         modified_layers: List[List[str]] = []
         total_tube_layers = 0
@@ -1122,8 +1147,9 @@ class GCodeRebarProcessor:
             new_layer_lines, clipped_cnt, cores_cnt = self.rewrite_layer(
                 idx, meta["lines"], meta["z"], meta["lh"], active_tubes, tube_top
             )
-            new_layer_lines, holes_cnt = self._punch_surface_holes(
-                new_layer_lines, idx, meta["z"], meta["lh"], active_tubes, tube_top, tube_bottom
+            new_layer_lines, holes_cnt = self._punch_resin_holes(
+                new_layer_lines, idx, meta["z"], meta["lh"],
+                hole_centers_by_layer.get(idx, [])
             )
             total_clipped_segs += clipped_cnt
             total_cores_filled += cores_cnt

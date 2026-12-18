@@ -168,6 +168,83 @@ def test_resin_mode():
     print("PASS resin mode (hollow bore):", summary)
 
 
+def make_gcode_embedded_tube():
+    """7-layer box: sparse infill layers 0-4, solid gap layer 5, top surface layer 6.
+
+    The tube spans layers 0-4 only, so it is embedded: resin channels must be
+    punched through the solid gap layer to reach the top surface hole.
+    """
+    lo, hi = ORIGIN, ORIGIN + SIZE
+    lines = [
+        "; nozzle_diameter = 0.4\n",
+        "; filament_diameter = 1.75\n",
+        "; filament_flow_ratio = 1.0\n",
+        "; sparse_infill_line_width = 0.42\n",
+        "; sparse_infill_speed = 100\n",
+        "; inner_wall_speed = 60\n",
+        "; travel_speed = 300\n",
+        "; retraction_length = 0.8\n",
+        "; retraction_speed = 40\n",
+        "; z_hop = 0.4\n",
+        "; filament_max_volumetric_speed = 15\n",
+        "M83\n",
+    ]
+    for i in range(7):
+        z = (i + 1) * LAYER_HEIGHT
+        lines.append(";LAYER_CHANGE\n")
+        lines.append(f";Z:{z:.3f}\n")
+        lines.append(f";HEIGHT:{LAYER_HEIGHT:.6f}\n")
+        lines.append(";TYPE:Outer wall\n")
+        lines.append(f"G0 X{lo:.3f} Y{lo:.3f}\n")
+        for x, y in [(hi, lo), (hi, hi), (lo, hi), (lo, lo)]:
+            lines.append(f"G1 X{x:.3f} Y{y:.3f} E0.50000 F3600.0\n")
+        if i == 0:
+            lines.append(";TYPE:Bottom surface\n")
+            lines.append("G0 X12.000 Y30.000\n")
+            lines.append("G1 X48.000 Y30.000 E0.50000 F6000.0\n")
+        elif i <= 4:
+            lines.append(";TYPE:Sparse infill\n")
+            for y in (20.0, 25.0, 30.0, 35.0, 40.0):
+                lines.append(f"G0 X12.000 Y{y:.3f}\n")
+                lines.append(f"G1 X48.000 Y{y:.3f} E0.50000 F6000.0\n")
+        elif i == 5:
+            lines.append(";TYPE:Internal solid infill\n")
+            lines.append("G0 X12.000 Y30.000\n")
+            lines.append("G1 X48.000 Y30.000 E0.50000 F6000.0\n")
+        elif i == 6:
+            lines.append(";TYPE:Top surface\n")
+            lines.append("G0 X12.000 Y30.000\n")
+            lines.append("G1 X48.000 Y30.000 E0.50000 F6000.0\n")
+    lines.append("; EXECUTABLE_BLOCK_END\n")
+    lines.append("; filament used[0] = 1.00\n")
+    return "".join(lines)
+
+
+def test_resin_embedded_tube():
+    # Tube ends at layer 4; top surface at layer 6; gap layer 5 must be channeled.
+    params = rt.TubeParams(resin_hole_diameter=0.4, resin_hole_surfaces="top")
+    summary, output = run_processor(make_gcode_embedded_tube(), params)
+    assert "punched 2 surface hole segment(s)" in summary, summary
+    lines = output.splitlines()
+    # Gap layer solid infill must be split.
+    si_idx = lines.index(";TYPE:Internal solid infill")
+    si_block = lines[si_idx + 1:si_idx + 6]
+    si_g1 = sum(1 for l in si_block if l.startswith("G1 "))
+    assert si_g1 == 2, f"gap solid infill should be split, got {si_block}"
+    # Top surface must be split.
+    ts_idx = lines.index(";TYPE:Top surface")
+    ts_block = lines[ts_idx + 1:ts_idx + 6]
+    ts_g1 = sum(1 for l in ts_block if l.startswith("G1 "))
+    assert ts_g1 == 2, f"top surface should be split, got {ts_block}"
+    print("PASS resin embedded tube (top channel):", summary)
+
+    # "both": bottom surface hole too (tube starts at layer 0, so no bottom gap).
+    params = rt.TubeParams(resin_hole_diameter=0.4, resin_hole_surfaces="both")
+    summary, output = run_processor(make_gcode_embedded_tube(), params)
+    assert "punched 3 surface hole segment(s)" in summary, summary
+    print("PASS resin embedded tube (both):", summary)
+
+
 def test_resin_surface_holes():
     # Default "top": hole only in the top surface (last layer).
     params = rt.TubeParams(resin_hole_diameter=0.4)
@@ -219,6 +296,7 @@ if __name__ == "__main__":
     test_circular_mode()
     test_lobed_mode()
     test_resin_mode()
+    test_resin_embedded_tube()
     test_resin_surface_holes()
     test_absolute_extrusion_rejected()
     print("All smoke tests passed.")
