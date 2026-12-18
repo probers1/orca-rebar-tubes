@@ -75,6 +75,15 @@ Set `resin_hole_diameter` (mm, default `0.0` = disabled) to enable resin injecti
 
 The injection port is always left clear at the top of each tube when resin mode is active, in both circular and lobed modes.
 
+Additionally, `resin_hole_surfaces` controls which part surfaces get a hole punched over each tube bore so resin can reach it:
+
+* `"top"` (default): a hole is punched through the part's Top surface layer(s) over each tube.
+* `"bottom"`: a hole is punched through the Bottom surface layer(s).
+* `"both"`: holes in both surfaces.
+* `"none"`: no surface holes (bore stays sealed by the part's own surfaces).
+
+The hole diameter equals `resin_hole_diameter`. Surface infill lines crossing the hole are split around it, so the hole is a clean circular opening.
+
 ```json
 { "resin_hole_diameter": 0.4, "resin_hollow_interior": true }
 ```

@@ -104,6 +104,14 @@ def make_gcode(absolute_e=False):
         for y in (20.0, 25.0, 30.0, 35.0, 40.0):
             lines.append(f"G0 X12.000 Y{y:.3f}\n")
             lines.append(f"G1 X48.000 Y{y:.3f} E0.50000 F6000.0\n")
+        if i == 0:
+            lines.append(";TYPE:Bottom surface\n")
+            lines.append("G0 X12.000 Y30.000\n")
+            lines.append("G1 X48.000 Y30.000 E0.50000 F6000.0\n")
+        if i == LAYERS - 1:
+            lines.append(";TYPE:Top surface\n")
+            lines.append("G0 X12.000 Y30.000\n")
+            lines.append("G1 X48.000 Y30.000 E0.50000 F6000.0\n")
     lines.append("; EXECUTABLE_BLOCK_END\n")
     lines.append("; filament used[0] = 1.00\n")
     return "".join(lines)
@@ -160,6 +168,43 @@ def test_resin_mode():
     print("PASS resin mode (hollow bore):", summary)
 
 
+def test_resin_surface_holes():
+    # Default "top": hole only in the top surface (last layer).
+    params = rt.TubeParams(resin_hole_diameter=0.4)
+    summary, output = run_processor(make_gcode(), params)
+    assert "punched 1 surface hole segment(s)" in summary, summary
+    # The top-surface line through the tube center must be split into two segments.
+    lines = output.splitlines()
+    top_idx = lines.index(";TYPE:Top surface")
+    top_block = lines[top_idx + 1:top_idx + 6]
+    g1_count = sum(1 for l in top_block if l.startswith("G1 "))
+    assert g1_count == 2, f"expected split top-surface line, got {g1_count}: {top_block}"
+    # Bottom surface (first layer) must remain unsplit.
+    bot_idx = lines.index(";TYPE:Bottom surface")
+    bot_block = lines[bot_idx + 1:bot_idx + 4]
+    bot_g1 = sum(1 for l in bot_block if l.startswith("G1 "))
+    assert bot_g1 == 1, f"bottom surface should be untouched, got {bot_block}"
+    print("PASS resin surface holes (top):", summary)
+
+    # "both": holes in top and bottom surfaces.
+    params = rt.TubeParams(resin_hole_diameter=0.4, resin_hole_surfaces="both")
+    summary, output = run_processor(make_gcode(), params)
+    assert "punched 2 surface hole segment(s)" in summary, summary
+    lines = output.splitlines()
+    for feat in (";TYPE:Top surface", ";TYPE:Bottom surface"):
+        idx = lines.index(feat)
+        block = lines[idx + 1:idx + 6]
+        g1_count = sum(1 for l in block if l.startswith("G1 "))
+        assert g1_count == 2, f"{feat} should be split, got {g1_count}: {block}"
+    print("PASS resin surface holes (both):", summary)
+
+    # "none": no surface holes.
+    params = rt.TubeParams(resin_hole_diameter=0.4, resin_hole_surfaces="none")
+    summary, output = run_processor(make_gcode(), params)
+    assert "punched 0 surface hole segment(s)" in summary, summary
+    print("PASS resin surface holes (none):", summary)
+
+
 def test_absolute_extrusion_rejected():
     try:
         run_processor(make_gcode(absolute_e=True))
@@ -174,5 +219,6 @@ if __name__ == "__main__":
     test_circular_mode()
     test_lobed_mode()
     test_resin_mode()
+    test_resin_surface_holes()
     test_absolute_extrusion_rejected()
     print("All smoke tests passed.")
