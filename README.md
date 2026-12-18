@@ -66,6 +66,19 @@ The authoritative parameter reference is `TubeParams` and `_apply_config_to_para
 * Cycles lobes across each `hollow_layers + 1` cycle, filling lobe pockets unless `lobe_hollow_void` is true.
 * Fills the central core and Z-hop plug on the cycle unless `lobe_hollow_core` is true.
 
+## Resin Injection Mode
+
+Set `resin_hole_diameter` (mm, default `0.0` = disabled) to enable resin injection: the tube bore is left open so you can pour resin into the top of each tube after printing, and the resin fills the tube solid.
+
+* `resin_hollow_interior: true` (default): the bore stays fully hollow on every layer - no core fill or molten plug is printed, so resin fills the entire tube.
+* `resin_hollow_interior: false`: core fill/plug still prints on lower layers, but the top layer of each tube is left open as the injection port.
+
+The injection port is always left clear at the top of each tube when resin mode is active, in both circular and lobed modes.
+
+```json
+{ "resin_hole_diameter": 0.4, "resin_hollow_interior": true }
+```
+
 ## Placement
 
 * Auto-generated centered grid over the sparse-infill bounding box (`grid_spacing`); a tube is kept only where its full footprint fits every layer's safe zone (morphological closing with `closing_radius`, minus wall exclusion from `outer_wall_min_walls` and `wall_clearance`).

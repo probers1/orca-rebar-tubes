@@ -9,7 +9,6 @@
 ## Commands
 - Install as an OrcaSlicer plugin (OrcaSlicer -> Plugin/Settings, point at this repo or the single .py file), then slice normally; the plugin post-processes the exported G-code **in place** at `ctx.gcode_path`.
 - Plugin config is JSON entered in the plugin's config field, applied through `_apply_config_to_params()` (same precedence/clamping rules as presets: unknown keys ignored, legacy aliases `core_flow`/`plug_flow`/`z_hop` remapped, `lobe_walls` clamped to >= 2).
-- `run_rebar.bat` is **stale**: it invokes a CLI (`python orca_rebar_tubes.py ...`) that no longer exists and hardcodes `C:\dev\orcaSlicer` paths. Delete or rewrite it if a CLI is reintroduced.
 - No automated tests. Verify a change by slicing a sample in OrcaSlicer and checking the plugin's success summary ("clipped N infill segment(s); N interior fill event(s)"), then inspect the G-code or OrcaSlicer preview.
 
 ## G-code input assumptions
@@ -23,8 +22,10 @@
 - Lobed mode requires `use_lobes` AND `interlock_lobes >= 3` AND `lobe_amplitude > 0`; `lobe_walls` is clamped to at least 2. Otherwise circular mode is used.
 - Placement is an auto-generated centered grid over the sparse-infill bounding box; a tube is kept only where its full footprint fits every layer's safe zone. On small parts, large `grid_spacing` or `wall_clearance` can produce zero/few tubes; `manual_coords` bypasses the grid.
 - Tube comment markers in output: `;TYPE:Reinforcement tube wall`, `... (interlock flange)`, `... inner circular walls`, `... (N-lobe xM walls)`, `... core fill`, `... molten center plug`, `... lobe-void fill (lobes ...)`.
+- Resin injection mode: `resin_hole_diameter > 0` enables it. With `resin_hollow_interior: true` (default) the bore is fully hollow (no core fill/plug) so resin fills the tube solid; with `false`, core fill prints on lower layers but each tube's top layer stays open as the injection port. Applies to both circular and lobed modes.
 
 ## Repo contents
 - `heavy_duty.json`: circular, 8 mm preset. `high_torque.json`: lobed, 4 mm preset (4 lobes, spacing 8.8, clearance 0.42).
-- `README.md` still documents the removed CLI; treat `TubeParams` and `_apply_config_to_params()` in the source as the authoritative parameter reference.
+- `README.md` documents plugin usage, config, and resin injection mode; treat `TubeParams` and `_apply_config_to_params()` in the source as the authoritative parameter reference.
+- `tests/test_smoke.py`: standalone smoke test (stubbed `orca` host, synthetic G-code fixture) covering circular, lobed, resin, and M82-rejection paths. Run with a venv containing shapely.
 - `.gitignore` excludes `*.gcode` and `*.log`; sample G-code files are not tracked.

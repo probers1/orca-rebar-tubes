@@ -133,6 +133,18 @@ def test_lobed_mode():
     print("PASS lobed mode:", summary)
 
 
+def test_resin_mode():
+    params = rt.TubeParams(resin_hole_diameter=0.4)
+    summary, output = run_processor(make_gcode(), params)
+    assert "Scheduled 1 unbroken tube(s)" in summary, summary
+    # Resin mode hollows the bore: no core fill / molten plug emitted.
+    assert ";TYPE:Reinforcement tube core fill\n" not in output
+    assert ";TYPE:Reinforcement tube molten center plug\n" not in output
+    # Walls still printed.
+    assert ";TYPE:Reinforcement tube wall\n" in output
+    print("PASS resin mode (hollow bore):", summary)
+
+
 def test_absolute_extrusion_rejected():
     try:
         run_processor(make_gcode(absolute_e=True))
@@ -146,5 +158,6 @@ def test_absolute_extrusion_rejected():
 if __name__ == "__main__":
     test_circular_mode()
     test_lobed_mode()
+    test_resin_mode()
     test_absolute_extrusion_rejected()
     print("All smoke tests passed.")

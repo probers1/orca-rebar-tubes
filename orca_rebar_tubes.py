@@ -72,6 +72,8 @@ class TubeParams:
     plug_flow_multiplier: float = 1.35  # Over-extrusion multiplier for the vertical molten center plug
     closing_radius: float = 8.0         # Morphological closing radius (mm) to bridge infill gaps
     z_hop_override: Optional[float] = None  # Optional override for travel Z-hop height (mm)
+    resin_hole_diameter: float = 0.0        # Resin injection hole diameter (mm) at tube top; >0 enables resin mode
+    resin_hollow_interior: bool = True      # When resin mode is on, leave bore hollow (skip core fill/plug) so resin fills it solid
     manual_coords: List[Tuple[float, float]] = field(default_factory=list)
 
 
@@ -669,6 +671,7 @@ class GCodeRebarProcessor:
         layer_height: float,
         cur_z: float,
         last_xy: Tuple[float, float],
+        is_top: bool = False,
     ) -> Tuple[List[str], Tuple[float, float], bool]:
         cx, cy = center
         w = self.config.line_width
@@ -791,8 +794,14 @@ class GCodeRebarProcessor:
                             )
                             cur_x, cur_y = ex, ey
 
+        # Resin mode: hollow the bore (skip core fill/plug) so resin fills it solid,
+        # and always leave the injection port clear at the top of the tube.
+        resin_active = self.params.resin_hole_diameter > 0.0
+        resin_skip_core = resin_active and (self.params.resin_hollow_interior or is_top)
+
         if (
-            not self.params.lobe_hollow_core
+            not resin_skip_core
+            and not self.params.lobe_hollow_core
             and self.is_core_fill_layer(layer_idx)
             and core_boundary_r > (w * 0.35)
         ):
@@ -811,10 +820,11 @@ class GCodeRebarProcessor:
         layer_height: float,
         cur_z: float,
         last_xy: Tuple[float, float],
+        is_top: bool = False,
     ) -> Tuple[List[str], Tuple[float, float], bool]:
         if self.lobes_enabled:
             return self._generate_lobed_tube_gcode(
-                center, layer_idx, layer_height, cur_z, last_xy
+                center, layer_idx, layer_height, cur_z, last_xy, is_top
             )
 
         cx, cy = center
@@ -859,7 +869,12 @@ class GCodeRebarProcessor:
                 px, py = nx, ny
             cur_x, cur_y = px, py
 
-        if self.is_core_fill_layer(layer_idx) and innermost_r > (w * 0.35):
+        # Resin mode: hollow the bore (skip core fill/plug) so resin fills it solid,
+        # and always leave the injection port clear at the top of the tube.
+        resin_active = self.params.resin_hole_diameter > 0.0
+        skip_core = resin_active and (self.params.resin_hollow_interior or is_top)
+
+        if not skip_core and self.is_core_fill_layer(layer_idx) and innermost_r > (w * 0.35):
             core_filled = True
             core_cmds, cur_x, cur_y = self._emit_core_fill_and_plug(
                 cx, cy, innermost_r, layer_height, cur_z, cur_x, cur_y
@@ -875,6 +890,7 @@ class GCodeRebarProcessor:
         layer_z: float,
         layer_height: float,
         active_tubes: List[Tuple[float, float]],
+        tube_top: Optional[Dict[Tuple[float, float], int]] = None,
     ) -> Tuple[List[str], int, int]:
         if not active_tubes:
             return layer_lines, 0, 0
@@ -898,8 +914,9 @@ class GCodeRebarProcessor:
             ordered_tubes = self._order_tubes_nearest_neighbor(active_tubes, (start_x, start_y))
             px, py = start_x, start_y
             for tube_center in ordered_tubes:
+                is_top = tube_top is not None and tube_top.get(tube_center) == layer_idx
                 tube_gcode, (px, py), filled = self.generate_tube_gcode(
-                    tube_center, layer_idx, layer_height, cur_z, (px, py)
+                    tube_center, layer_idx, layer_height, cur_z, (px, py), is_top
                 )
                 if filled:
                     cores_filled += 1
@@ -1007,6 +1024,7 @@ class GCodeRebarProcessor:
 
         candidates = self.compute_candidate_tube_centers(layers_meta)
         per_layer_tubes, tube_summaries = self.resolve_unbroken_tube_schedules(layers_meta, candidates)
+        tube_top = {center: r_end for (center, _r_start, r_end) in tube_summaries}
 
         modified_layers: List[List[str]] = []
         total_tube_layers = 0
@@ -1019,7 +1037,7 @@ class GCodeRebarProcessor:
                 total_tube_layers += 1
 
             new_layer_lines, clipped_cnt, cores_cnt = self.rewrite_layer(
-                idx, meta["lines"], meta["z"], meta["lh"], active_tubes
+                idx, meta["lines"], meta["z"], meta["lh"], active_tubes, tube_top
             )
             total_clipped_segs += clipped_cnt
             total_cores_filled += cores_cnt
@@ -1065,6 +1083,8 @@ def _apply_config_to_params(params: TubeParams, cfg: dict) -> None:
             params.lobe_amplitude = max(0.0, float(v))
         elif k == "plug_zhop" and v is not None:
             params.plug_zhop = max(0.0, float(v))
+        elif k == "resin_hole_diameter" and v is not None:
+            params.resin_hole_diameter = max(0.0, float(v))
         else:
             setattr(params, k, v)
 
