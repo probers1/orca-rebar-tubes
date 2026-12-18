@@ -20,7 +20,7 @@ OrcaCloud Plugin Hub: https://cloud.orcaslicer.com → **Plugins** → **Create 
 
 1. Sign in at cloud.orcaslicer.com with an Orca Cloud account and accept the Plugin Hub Publisher Agreement.
 2. Open **Plugins → Create Plugin**.
-3. Fill in the fields above; upload `icon.svg` as the plugin image and `orca_rebar_tubes.py` as the plugin file.
+3. Fill in the fields above; upload `icon.png` as the plugin image and `orca_rebar_tubes.py` as the plugin file.
 4. Publish. Users install it from Plugin Hub in OrcaSlicer's Plugins dialog.
 
 ## Notes
